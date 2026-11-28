@@ -86,25 +86,45 @@ resilience (e.g. *R. muscosa* vs *R. sierrae*; *A. canorus* vs *A. americanus* /
 
 Stage 1 (per species, separately for prevalence and load):
 
-- **Q1.** Is infection higher in subadults than adults? (mean contrast)
-- **Q2.** Is the contrast consistent across sites? (population-level contrast SD)
-- **Q3.** Is it consistent across years within sites? (site-year-level contrast SD)
-- **Q4.** Is it consistent within a season? (event-level contrast SD; tier A only)
-- **Q5.** At which level does the contrast vary most? (variance shares; a per-species profile)
-- **Q6.** Does the contrast change with the overall level of infection? (correlation between a
-  unit's intercept and its contrast, by level: e.g. are subadults hit disproportionately in
-  high-Bd sites, years or events, or does the gap close when everyone is infected?)
+- **Q1. Mean contrast.** Is infection higher in subadults than adults?
+- **Q2. Variation.** How does the contrast vary across levels: between sites, between years
+  within a site, between events within a site-year? One contrast SD per level, read against its
+  prior (an SD that looks like the prior is "not informed at this level", not "consistent"),
+  and the variance shares across levels as a per-species profile (where does it vary most?).
+  The event level is estimated for tier A parts only.
+- **Q3. Contrast and infection intensity.** Does the contrast change with the overall level of
+  infection? (correlation between a unit's intercept and its contrast, by level: e.g. are
+  subadults hit disproportionately in high-Bd sites, years or events, or does the gap close when
+  everyone is infected?)
 
 Downstream (Downstream models):
 
-- **Q7.** Is the species mean contrast phylogenetically structured, or related to habitat, life
-  history (extended larval period)? (predictive model, across species; climate and body size
+- **Q4. Across species.** Is the species mean contrast phylogenetically structured, or related to
+  habitat or life history (extended larval period)? (predictive model; climate and body size
   left out, see Downstream models)
-- **Q8.** Do sites in different climates show different contrasts? (within species; needs
-  long-term site climate)
-- **Q9.** Does the contrast move with conditions through time (within season, between years)?
-  Seasonal-environmental with raw lags; a weather interpretation needs a climatology / anomaly
-  split. (environment screen, then per-species moderation fits if warranted)
+- **Q5. Environment.** Does the contrast move with environmental conditions, within species? Asked
+  at the levels of Q2: long-term site climate (site), between-year weather deviations
+  (site-year), within-season weather deviations (event). Environment screen only (empirical
+  contrasts of co-sampled events, `04`); the associations are seasonal-environmental (raw lags),
+  not weather effects, which would need a climatology / anomaly split. The per-species
+  moderation fits (option B) are not part of the question.
+- **Q6. Finer size resolution.** For data-rich species, how do prevalence and load change across
+  the post-metamorph size range, and where do metamorphs sit relative to it? (GAM; read
+  qualitatively, each curve as informed as the species' stage 1 contrast)
+
+Context (descriptive, no models; planned for `08_context_descriptives.Rmd`). Not questions:
+these show which variables can and cannot be separated, to support the discussion.
+
+- *Across species*: how phylogeny, extended larval period, adult body size, habitat breadth,
+  species climate and region / lab go together (the reasons for what Q4 leaves out). E.g. the
+  tree with a trait heatmap, the phylogenetic signal of each trait, trait correlations.
+- *Within species*: how life stage, season, environmental conditions (several lag windows) and
+  sampling effort go together, and for which species they are separable (the time-segregated
+  flag and the asynchrony reading of realized contrasts, Downstream models). The lags are
+  related to stage, season and effort only, not to Bd: picking a window by how well it predicts
+  infection would tune on results.
+
+Seasonal models (`size_bd_season/`) are not part of these questions.
 
 ## Definitions
 
@@ -283,7 +303,7 @@ and R3 are kept from round 2, where R1 was the site threshold, now part of the c
   positives; within-species context), contrast SD per level against its prior, variance shares,
   tier (with the reason for D), the time-segregated flag, and the stage sampling conditions
   (SMDs, share of swabs in co-sampled events).
-- Q6: intercept-contrast correlation by level (forest plot; unit scatter as illustration).
+- Q3: intercept-contrast correlation by level (forest plot; unit scatter as illustration).
 - Contrast SD / intercept SD ratio per level (does the gap vary less than overall infection?),
   and intercept vs contrast variance shares over the same levels.
 - Per-draw season and year summaries (within-site-year / within-site slopes, late - early,
@@ -309,7 +329,7 @@ Examples are from the round 2 fits; numbers will shift with round 3.
 support label from `f_draw_agg` (pd: the probability the contrast has the sign of its median).
 Tier D intervals describe the sampled sites only (Definitions).
 
-**Contrast SDs (Q2-Q4)**, read against the prior (exponential(2): median ~0.35, 95% range
+**Contrast SDs (Q2)**, read against the prior (exponential(2): median ~0.35, 95% range
 0-1.5). Each SD is variation *of the subadult - adult difference* between units at that level,
 beyond the level above (event SD = between events within a site-year). It is not variation in
 prevalence or load themselves; that is the intercept SD. Three patterns:
@@ -360,7 +380,7 @@ to same-condition contrasts; imbalanced, sparse species (*P. crucifer*, *R. sylv
 they are not quite the same quantity: say which when comparing species, and carry the
 descriptor into any cross-species model. A contrast is also specific to the conditions a species
 was sampled in: the environment screen suggests the load gap widens in warmer years, at least in
-*R. sierrae* (Downstream models). Event-level contrast SDs, event-level correlations (Q6) and
+*R. sierrae* (Downstream models). Event-level contrast SDs, event-level correlations (Q3) and
 group contrasts of co-sampled units are within-event comparisons and not affected.
 
 **Model changes vs lack of information.** A term is removed only for computational failure
@@ -505,7 +525,7 @@ Results so far (`05`, 2026-11-27; medians, 95% intervals):
   events: *P. crucifer*, *L. sphenocephalus*, *H. versicolor*). The time-segregated species are not
   what carries the main effect (their contrasts are mixed in sign and noisy; dropping them
   sharpens it). For load, the species without co-sampled load events do carry part of it.
-- *phylogenetic structure (Q7)*: informed without traits. In an intercept-only phylogenetic
+- *phylogenetic structure (Q4)*: informed without traits. In an intercept-only phylogenetic
   model, H2 is 0.99 [0.69, 1.00] (prevalence) and 0.96 [0.56, 1.00] (load), against a roughly
   uniform prior (median 0.52, 95% 0.00-1.00): related species have similar contrasts. With the
   traits in the model, H2 falls back to the prior's range (0.87 [0.02, 1.00], 0.76 [0.01, 1.00]):
@@ -561,7 +581,7 @@ temperature were nearly collinear within a species (e.g. *P. crucifer*), partial
 the trade-off by pulling that species' weather slope toward the across-species mean, dominated
 by *R. sierrae*. The unified `05` model then treated all contrasts as the same quantity.
 
-**Environment and the contrast** (Q8, Q9). No separate pooled climate model: the event intercepts
+**Environment and the contrast** (Q5). No separate pooled climate model: the event intercepts
 already absorb weather shared by both stages (weather is near-constant within an event), the GAM
 no longer needs climate priors, and environment effects on overall infection are not a target
 question. What remains is whether the *contrast* changes with conditions, asked within species:
@@ -586,9 +606,9 @@ question. What remains is whether the *contrast* changes with conditions, asked 
   parts whose contrast varies at that level (tier A for weather; tiers A-C for site climate), so
   the moderator does not take credit for all unit-to-unit variation. "How much" = the reduction
   in the event (site) contrast SD. Kept as new job variants; the main fits stay the source for
-  Q1-Q6. Given the screen, the justified scope would be weather only, for the tier A parts:
+  Q1-Q3. Given the screen, the justified scope would be weather only, for the tier A parts:
   site-climate moderators are low priority.
-- *Site climate* (Q8): long-term normals (CHELSA bioclim 1981-2010 at site coordinates,
+- *Site climate* (Q5, site level): long-term normals (CHELSA bioclim 1981-2010 at site coordinates,
   `size_bd_unified/site_bioclim.Rmd`), not the site mean of swab-date weather ("climate at
   sampling time"). Added to the screen as a third model (`site`: weather terms + annual mean
   temperature, temperature seasonality, log2 annual precipitation, precipitation seasonality,
@@ -609,10 +629,10 @@ question. What remains is whether the *contrast* changes with conditions, asked 
   - load site SD 0.77 -> 0.66 (taken at face value ~27% of the between-site variance in the load
     contrast, but the intervals overlap widely: 0.27-1.23 vs 0.11-1.15); prevalence site SD
     unchanged (0.24 vs 0.23).
-  - reading for Q8: within species, little sign that long-term site climate shapes the contrast;
+  - reading for Q5 at the site level: within species, little sign that long-term site climate shapes the contrast;
     precipitation seasonality for load is a weak, mostly Sierra Nevada candidate.
 
-  A weather interpretation (Q9) needs a climatology / anomaly split (multi-year site x
+  A weather interpretation (Q5) needs a climatology / anomaly split (multi-year site x
   day-of-year normals).
 
 **Same-condition prevalence estimators** (`04`, 2026-11-26/27). Three ways to estimate a
@@ -658,7 +678,7 @@ stage 1 model:
 - dropped: the climate terms and their m11g prior (nothing used twice), and the stage-specific
   site and site-year intercepts of the earlier GAM (`m3`, inherited from m11g). Those let the
   stage gap vary by site as a step at the SVL cutoff, an artifact of the cutoff for SVL-staged
-  species, and asked stage 1's Q2-Q3 again. No varying size effect either
+  species, and asked stage 1's Q2 (site and site-year levels) again. No varying size effect either
 - species: the 14 with >= 100 swabs of each stage in the stage 1 data. A post-hoc description of
   the existing GAM data (`size_bd_gam/00`, chosen by hand for SVL coverage): all 14 have >= 130,
   every other stage 1 species <= 97 (*A. americanus*, 97 adults). Others can be added by name
@@ -703,6 +723,7 @@ species).
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
+| `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): trait correlations and phylogenetic signal across species; stage x season x environment (lag windows) x effort within species | planned |
 
 Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`.
 
@@ -736,7 +757,7 @@ Upstream: `size_bd_unified/01_model_data.Rmd` (model data); GAM data from `size_
   prior's long tail alone can give ~0.5.
 - **Sign consistency**: probability a new unit's contrast has the sign of the mean,
   Phi(|mean| / SD).
-- **Variance share**: SD^2 of a level / sum over modeled levels (Q5).
+- **Variance share**: SD^2 of a level / sum over modeled levels (Q2).
 - **pd / support**: probability of direction (share of draws with the sign of the median), and
   the labels `f_draw_agg` derives from it.
 - **R-hat**: agreement between chains (rank-normalized bulk and folded tail versions; the larger
@@ -909,10 +930,19 @@ Dated one-liners; the reasoning is in the linked sections.
   event intercepts, between-event comparisons are down-weighted, not discarded, so a species'
   curve is about as informed as its stage 1 contrast (*P. crucifer*: 1 co-sampled event, strong
   stage 1 prevalence contrast); tier and flags are carried in `06_gam_species.csv` instead.
-  Fits saved as `models/gam_m4_<species>.rds`, without LOO (no model comparison). Builders and
+  Fits saved as `models/size_bd_contrast_gam/gam_m4_<species>.rds` (moved there 2026-11-28, where the cluster copies land), without LOO (no model comparison). Builders and
   run settings in `gam_model_functions.R`, copied into `r-brms-contained/size_bd_contrast_gam_modeling.R`
   for cluster fits (one species per array task; resource groups provisional, from the stage 1
   fits of the same species, until the timing test in `06`).
+- 2026-11-28: questions reorganized to match the analysis as built (Questions). Old Q2-Q5
+  (contrast SD per level, variance shares) merged into Q2 "Variation"; old Q6 -> Q3; old Q7 ->
+  Q4; old Q8 (site climate) and Q9 (conditions through time) merged into Q5 "Environment",
+  asked at the levels of Q2, environment screen only (option B moderation fits not part of it);
+  new Q6 for the GAM (finer size resolution, in the study purpose but not in the earlier list).
+  Seasonal models (`size_bd_season/`) out of scope. Two descriptive context pieces added as
+  non-questions (across-species trait correlations; within-species stage x season x environment
+  x effort, lag windows not related to Bd), planned as `08`. Earlier log entries keep the old
+  numbering.
 
 ## Open questions
 
@@ -951,3 +981,6 @@ Dated one-liners; the reasoning is in the linked sections.
   for the predictive model, which drops development mode).
 - Manuscript methods / results / discussion text still describes m11g (figures and captions
   re-pointed 2026-11-27; text to be revised by the authors once the analysis is final).
+- Context descriptives (`08`, planned): which lag windows exist beyond the 10- and 30-day
+  temperature / precipitation windows in the model data, and where the longer ones would come
+  from. Species set for the within-species piece (all stage 1 species, or the GAM 14).
