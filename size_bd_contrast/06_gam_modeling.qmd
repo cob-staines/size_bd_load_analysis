@@ -51,7 +51,8 @@ source(here("size_bd_contrast", "gam_model_functions.R"))
 source(here("size_bd_unified", "svl_stage_cutoffs.R"))
 
 intermediates_dir = here("size_bd_contrast", "intermediates")
-models_dir = here("size_bd_contrast", "models")
+# GAM fits (local or copied from the cluster); 07 reads from the same folder
+models_dir = here("size_bd_contrast", "models", "size_bd_contrast_gam")
 
 set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 ```
@@ -287,7 +288,7 @@ timing_extrapolated
 #| eval: false
 # local fits, one per species. or on the cluster: r-brms-contained/size_bd_contrast_gam_modeling.R
 # (same builders and settings), then copy models/size_bd_contrast_gam/*.rds into
-# size_bd_contrast/models/; this chunk then loads them instead of refitting.
+# size_bd_contrast/models/size_bd_contrast_gam/; this chunk then loads them instead of refitting.
 # brm(file = ...) saves the fit and, when the file exists, loads it (file_refit = "never");
 # delete a file to refit it.
 # no LOO: the curves are read qualitatively and no models are compared.
@@ -320,7 +321,15 @@ walk(fit_order, fit_gam)
 #| eval: false
 # divergences, max rhat, min bulk / tail ess per fit (summarise_draws over all parameters,
 # random effects included)
-gam_fit_health = map(gam_species, function(sp) {
+
+# fits on disk; species still running on the cluster are skipped with a warning.
+# rerun this and the prior sensitivity chunk once every fit is in.
+fit_exists = file.exists(paste0(gam_model_file(gam_species), ".rds"))
+if (any(!fit_exists)) warning("Missing GAM fit(s), skipped: ",
+                              paste(gam_species[!fit_exists], collapse = ", "))
+gam_species_fitted = gam_species[fit_exists]
+
+gam_fit_health = map(gam_species_fitted, function(sp) {
   fit = readRDS(paste0(gam_model_file(sp), ".rds"))
   np = nuts_params(fit)
   dr = summarise_draws(as_draws_array(fit), "rhat", "ess_bulk", "ess_tail")
@@ -349,7 +358,7 @@ library(priorsense)
 #   sd_*   nuisance intercept sds (site, site-year, event); exponential(1)
 # a wiggliness sd that is prior-shaped means the data say little about the curve's shape beyond
 # its linear part: read the curve's bends with that in mind.
-gam_powerscale = map(gam_species, function(sp) {
+gam_powerscale = map(gam_species_fitted, function(sp) {
   fit = readRDS(paste0(gam_model_file(sp), ".rds"))
   vars = grep("^(sds|sd)_", variables(fit), value = TRUE)
   powerscale_sensitivity(fit, variable = vars) %>%

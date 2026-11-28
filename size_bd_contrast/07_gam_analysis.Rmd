@@ -24,7 +24,7 @@ Reading the curves:
 librarian::shelf(tidyverse, here, brms, tidybayes, patchwork, arrow)
 
 intermediates_dir = here("size_bd_contrast", "intermediates")
-models_dir = here("size_bd_contrast", "models")
+models_dir = here("size_bd_contrast", "models", "size_bd_contrast_gam")
 figures_dir = here("size_bd_contrast", "figures")
 ```
 
@@ -38,10 +38,15 @@ gam_species_table = read_csv(file.path(intermediates_dir, "06_gam_species.csv"),
 # which holds only the model's own columns (no life_stage_simple)
 gam_data = readRDS(file.path(intermediates_dir, "06_gam_model_data.rds"))
 
-gam_species = sort(gam_species_table$taxon_capture)
+# fits on disk; species still running on the cluster are skipped with a warning (rerun once
+# every fit is in: the figures cover only the loaded species)
+fit_files = set_names(file.path(models_dir, paste0("gam_m4_", gam_species_table$taxon_capture, ".rds")),
+                      gam_species_table$taxon_capture)
+missing_fits = names(fit_files)[!file.exists(fit_files)]
+if (length(missing_fits) > 0) warning("Missing GAM fit(s), skipped: ", paste(missing_fits, collapse = ", "))
 
-gam_fits = set_names(gam_species) %>%
-  map(~ readRDS(file.path(models_dir, paste0("gam_m4_", .x, ".rds"))))
+gam_species = sort(names(fit_files)[file.exists(fit_files)])
+gam_fits = map(set_names(gam_species), ~ readRDS(fit_files[[.x]]))
 ```
 
 # Curves
