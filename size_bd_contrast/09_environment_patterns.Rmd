@@ -1,0 +1,562 @@
+---
+title: "Environment: patterns and what they contain"
+output:
+  html_document:
+    toc: true
+---
+
+Purpose: Q5 drafts (README "Manuscript plan" -> Q5; drafts, to choose from). How infection and
+the subadult - adult contrast move with environmental conditions, within species, shown together
+with the factors they are confounded with (season, life-history timing, sampling):
+
+- **Layer 1, pattern map (all species)**: per species, three blocks side by side. Sampling
+  design (how stage lines up with season, weather and effort; from `08`), infection ~ conditions
+  (unit intercepts), contrast ~ conditions (unit contrasts, where the species' tier models
+  contrast variation). "Here is the pattern, and in it are patterns with conditions, season,
+  life history and sampling"
+- **Layer 2, tier A/A species**: whether season and temperature can be told apart in the
+  contrast. Option A visual (two scatters per species), option B a unique / shared breakdown
+  (commonality analysis), with the event intercept added for the overlap with Q3
+- **Concept diagram**: the paths that tie these together, and where each is measured
+
+Inputs: stage 1 unit summaries from `03` (`03_contrast_group_contrasts.csv`,
+`03_group_intercepts.csv`: posterior mean / sd of each event's, site-year's and population's
+contrast and intercept, fixed + random parts), the stage 1 data (conditions per unit), the
+season origins (`size_bd_season/01`) and the separability table of `08`. No models are fit: the
+Layer 2 regressions are least squares on posterior means, as descriptions.
+
+Reading:
+
+- conditions are the model data's fixed windows: 30-day mean daily max temperature, 10-day
+  precipitation (log1p mm), day of season. No other window (`08`'s rule: no window is chosen by
+  how it relates to Bd)
+- unit contrasts and intercepts are posterior means, shrunk toward their parent level, so
+  associations with them are attenuated (conservative)
+- all values describe associations in the sampled units; the correlations in the map carry no
+  interval (the unit summaries are means), so read them with their n and as a pattern
+
+Run order: `01`, `03`, `08` (writes `08_context_separability.csv`), then this script.
+
+```{r setup}
+#| output: false
+librarian::shelf(tidyverse, here, mgcv, patchwork)
+
+# add_contrast_groups() (events, site-years); min_co_events_slope (10) and min_co_popyears_slope
+# (5), reused as the minimum units for a correlation at each level (the same counts the tier rule
+# asks of a contrast sd there)
+source(here("size_bd_contrast", "contrast_data_functions.R"))
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+figures_dir = here("size_bd_contrast", "figures")
+
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+
+species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),
+                         show_col_types = FALSE) %>%
+  filter(include)
+included = sort(species_table$taxon_capture)
+
+sp_label = function(x) {
+  parts = str_split_fixed(x, "_", 2)
+  paste0(toupper(substr(parts[, 1], 1, 1)), ". ", parts[, 2])
+}
+
+# correlation of x and y after centering both within groups g (the association within groups only)
+within_cor = function(x, y, g) {
+  x = x - ave(x, g)
+  y = y - ave(y, g)
+  if (sum(x^2) == 0 || sum(y^2) == 0) NA_real_ else sum(x * y) / sqrt(sum(x^2) * sum(y^2))
+}
+```
+
+# Units and their conditions
+
+```{r unit-conditions}
+season_origins = read_csv(here("size_bd_season", "intermediates", "01_season_species_all.csv"),
+                          show_col_types = FALSE) %>%
+  select(taxon_capture, origin_doy)
+
+# swab-level conditions (the model data's windows), day of season from the species' origin
+swabs = brms_data %>%
+  filter(taxon_capture %in% included) %>%
+  add_contrast_groups() %>%
+  left_join(season_origins, by = "taxon_capture") %>%
+  mutate(season_day = (yday(date) - origin_doy) %% 365,
+         temp30 = temp_c_30_day_mean,
+         precip10 = log1p(precip_mm_10_day_sum))
+
+# conditions per unit: mean over all the unit's swabs (both stages; most events are one day)
+event_cond = swabs %>%
+  group_by(taxon_capture, population, year, pop_year, group_id = pop_year_event) %>%
+  summarise(across(c(season_day, temp30, precip10), mean), .groups = "drop")
+
+# site-year: mean conditions over the year's swabs. the mean temperature of a site-year also
+# reflects when in the season it was sampled, hence the timing column next to it
+sy_cond = swabs %>%
+  group_by(taxon_capture, population, year, pop_year) %>%
+  summarise(across(c(season_day, temp30, precip10), mean), .groups = "drop")
+
+# stage 1 unit summaries, main fits
+contrasts = read_csv(file.path(intermediates_dir, "03_contrast_group_contrasts.csv"),
+                     show_col_types = FALSE) %>%
+  filter(variant == "main")
+intercepts = read_csv(file.path(intermediates_dir, "03_group_intercepts.csv"),
+                      show_col_types = FALSE) %>%
+  filter(variant == "main")
+
+# join conditions: events by id (group_id = pop_year_event), site-years by population and year
+join_cond = function(units) {
+  ev = units %>%
+    filter(level == "pop_year_event") %>%
+    select(-population, -year) %>%
+    inner_join(event_cond, by = c("taxon_capture", "group_id"))
+  sy = units %>%
+    filter(level == "pop_year") %>%
+    inner_join(select(sy_cond, -pop_year), by = c("taxon_capture", "population", "year")) %>%
+    mutate(pop_year = paste(population, year, sep = "_"))
+  bind_rows(ev, sy)
+}
+
+contrast_units = join_cond(filter(contrasts, co_sampled))   # co-sampled units only
+intercept_units = join_cond(intercepts)                     # every observed unit
+
+# units that found no conditions (expected: 0)
+c(contrast = sum(contrasts$co_sampled & contrasts$level %in% c("pop_year_event", "pop_year")) -
+    nrow(contrast_units),
+  intercept = sum(intercepts$level %in% c("pop_year_event", "pop_year")) - nrow(intercept_units))
+```
+
+# Layer 1: pattern map
+
+```{r pattern-cells}
+# one cell = within-group correlation of a unit quantity with one condition:
+#   event level   events within site-years (the within-season part): season day, temperature,
+#                 precipitation
+#   site-year     site-years within sites (the between-year part): temperature, and timing (the
+#                 site-year's mean season day: when that year was sampled)
+# only groups with >= 2 units inform a within-group correlation; a cell needs >= 10 such events
+# or >= 5 such site-years (the tier rule's counts). contrast cells use co-sampled units, and
+# exist only at levels where the species' tier models contrast variation (03 exports unit
+# contrasts only there).
+grouped_cor = function(v, x, g, min_n) {
+  keep = ave(seq_along(g), g, FUN = length) >= 2
+  n = sum(keep)
+  tibble(r = if (n >= min_n) within_cor(v[keep], x[keep], g[keep]) else NA_real_, n = n)
+}
+
+level_specs = list(
+  pop_year_event = list(group = "pop_year", min_n = min_co_events_slope,
+                        vars = c("season day" = "season_day", "30-day temp" = "temp30",
+                                 "10-day precip" = "precip10")),
+  pop_year = list(group = "population", min_n = min_co_popyears_slope,
+                  vars = c("year: 30-day temp" = "temp30", "year: timing" = "season_day")))
+
+unit_cells = function(units, value_col) {
+  imap(level_specs, function(spec, lev) {
+    units %>%
+      filter(level == lev) %>%
+      group_by(taxon_capture, part) %>%
+      group_modify(function(d, key) {
+        imap(spec$vars, function(col, name) {
+          grouped_cor(d[[value_col]], d[[col]], d[[spec$group]], spec$min_n) %>%
+            mutate(metric = name)
+        }) %>%
+          list_rbind()
+      }) %>%
+      ungroup()
+  }) %>%
+    list_rbind()
+}
+
+metric_levels = c(names(level_specs$pop_year_event$vars), names(level_specs$pop_year$vars))
+
+# full grid, so missing cells say why: the level is not in the model ("not modeled": no event
+# intercept (R2), or no contrast sd at that level (tier)) or there are too few units
+full_cells = function(cells, block) {
+  crossing(taxon_capture = included, part = c("prevalence", "load"), metric = metric_levels) %>%
+    left_join(cells, by = c("taxon_capture", "part", "metric")) %>%
+    mutate(block = block,
+           status = case_when(is.na(n) ~ "not modeled",
+                              is.na(r) ~ "too few units",
+                              TRUE ~ "estimated"))
+}
+
+infection_cells = full_cells(unit_cells(intercept_units, "intercept_mean"), "infection")
+contrast_cells = full_cells(unit_cells(contrast_units, "contrast_mean"), "contrast")
+
+# design block (08 B1, within site-year): stage smds (subadult - adult, pooled-sd units) for
+# season day, weather and event size, and the season x temperature correlation of events
+separability_file = file.path(intermediates_dir, "08_context_separability.csv")
+if (!file.exists(separability_file)) stop("Run 08_context_descriptives.Rmd first (", separability_file, ")")
+
+design_metrics = c("stage x season" = "smd_season_day_popyear",
+                   "stage x temp" = "smd_temp30_popyear",
+                   "stage x precip" = "smd_precip10_popyear",
+                   "stage x event size" = "smd_effort_popyear",
+                   "season x temp (r)" = "cor_season_temp30")
+
+design_cells = read_csv(separability_file, show_col_types = FALSE) %>%
+  select(taxon_capture, all_of(unname(design_metrics))) %>%
+  pivot_longer(-taxon_capture, names_to = "col", values_to = "r") %>%
+  mutate(metric = names(design_metrics)[match(col, design_metrics)], part = "both",
+         block = "design", status = if_else(is.na(r), "too few units", "estimated"),
+         is_smd = col != "cor_season_temp30") %>%
+  select(-col)
+
+pattern_map = bind_rows(design_cells,
+                        mutate(infection_cells, is_smd = FALSE),
+                        mutate(contrast_cells, is_smd = FALSE)) %>%
+  rename(value = r)
+
+write_csv(pattern_map, file.path(intermediates_dir, "09_pattern_map.csv"))
+
+# how many cells each block can fill
+pattern_map %>% count(block, part, status) %>% pivot_wider(names_from = status, values_from = n, values_fill = 0)
+```
+
+```{r pattern-map}
+#| fig-width: 17
+#| fig-height: 12
+# panels left to right: design | infection (prevalence, load) | contrast (prevalence, load).
+# colour: correlations on -1..1; smds at half scale (an smd of 2 has the colour of r = 1), so
+# the design colours are comparable in strength, not in units: read the printed values.
+# rows: species by prevalence tier, then by the share of swabs in co-sampled events
+species_rows = species_table %>%
+  arrange(tier_hu, desc(pct_swabs_in_co_event)) %>%
+  transmute(taxon_capture,
+            row_label = paste0(sp_label(taxon_capture), "  ", tier_hu, "/", tier_mu),
+            tier_group = paste("prevalence tier", tier_hu),
+            flag_time_segregated)
+
+panel_levels = c("Sampling design\n(within site-year)",
+                 "Infection ~ conditions\nprevalence", "Infection ~ conditions\nload",
+                 "Contrast ~ conditions\nprevalence", "Contrast ~ conditions\nload")
+
+map_plot_data = pattern_map %>%
+  left_join(species_rows, by = "taxon_capture") %>%
+  mutate(panel = case_when(block == "design" ~ panel_levels[1],
+                           block == "infection" & part == "prevalence" ~ panel_levels[2],
+                           block == "infection" ~ panel_levels[3],
+                           part == "prevalence" ~ panel_levels[4],
+                           TRUE ~ panel_levels[5]),
+         panel = factor(panel, levels = panel_levels),
+         metric = factor(metric, levels = c(names(design_metrics), metric_levels)),
+         row_label = factor(row_label, levels = rev(species_rows$row_label)),
+         fill_value = pmax(pmin(if_else(is_smd, value / 2, value), 1), -1),
+         label = case_when(status == "estimated" ~ sprintf("%.2f", value),
+                           status == "too few units" ~ "n<",
+                           TRUE ~ ""))
+
+p_map = ggplot(map_plot_data, aes(metric, row_label, fill = fill_value)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = label), size = 2.3) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-1, 1),
+                       na.value = "grey88", name = "r\n(SMD / 2)") +
+  facet_grid(tier_group ~ panel, scales = "free", space = "free") +
+  scale_x_discrete(position = "top") +
+  labs(x = NULL, y = NULL,
+       title = "What the contrast contains: sampling design, infection and contrast against conditions",
+       caption = paste("Infection = unit intercepts (all observed units); contrast = co-sampled unit contrasts, only at levels",
+                       "the tier models. Event cells: within site-year; year cells: site-years within site.",
+                       "Grey blank = level not modeled; n< = too few units. Correlations of posterior means, no intervals.")) +
+  theme_minimal(base_size = 9) +
+  theme(axis.text.x.top = element_text(angle = 45, hjust = 0), panel.grid = element_blank(),
+        strip.text.y = element_text(angle = 0), plot.caption = element_text(hjust = 0))
+
+ggsave(file.path(figures_dir, "09_pattern_map.png"), p_map, width = 17, height = 12)
+p_map
+```
+
+# Layer 2: tier A/A species
+
+```{r layer2-data}
+# the four species whose prevalence and load contrasts both vary down to the event level
+focal_species = species_table %>%
+  filter(tier_hu == "A", tier_mu == "A") %>%
+  arrange(desc(n_co_event)) %>%
+  pull(taxon_capture)
+focal_species
+
+# temperature anomaly: an event's 30-day temperature minus what is typical at that site for that
+# day of the season, from the species' own events in all years (site offset + one seasonal curve
+# per species, a thin plate smooth of season day). a within-data climatology: no external
+# normals. it assumes the seasonal shape is shared by the species' sites (sites differ in level).
+# fit on weather only, never on Bd.
+event_anomaly = event_cond %>%
+  filter(taxon_capture %in% focal_species) %>%
+  group_by(taxon_capture) %>%
+  group_modify(function(d, key) {
+    d = mutate(d, population_f = factor(population))
+    m = gam(temp30 ~ population_f + s(season_day, k = 8), data = d, method = "REML")
+    d %>%
+      mutate(temp_expected = as.numeric(fitted(m)), temp_anomaly = temp30 - temp_expected) %>%
+      select(-population_f)
+  }) %>%
+  ungroup()
+
+# how much of the temperature variation among events is season + site (the rest is the anomaly)
+event_anomaly %>%
+  group_by(taxon_capture) %>%
+  summarise(n_events = n(),
+            r2_season_site = 1 - var(temp_anomaly) / var(temp30),
+            sd_anomaly = sd(temp_anomaly), .groups = "drop")
+
+# co-sampled event contrasts of the focal species, with the event's intercept (overall infection)
+# and conditions. everything centered within population (site): comparisons between events of
+# the same site, across its years and within its seasons. sites with one co-sampled event carry
+# no within-site comparison and are dropped.
+layer2 = contrast_units %>%
+  filter(level == "pop_year_event", taxon_capture %in% focal_species) %>%
+  select(taxon_capture, part, group_id, population, contrast_mean, contrast_sd) %>%
+  inner_join(select(event_anomaly, taxon_capture, group_id, season_day, temp30, temp_anomaly),
+             by = c("taxon_capture", "group_id")) %>%
+  left_join(intercept_units %>%
+              filter(level == "pop_year_event") %>%
+              select(taxon_capture, part, group_id, intercept_mean),
+            by = c("taxon_capture", "part", "group_id")) %>%
+  group_by(taxon_capture, part, population) %>%
+  filter(n() >= 2) %>%
+  mutate(y = contrast_mean - mean(contrast_mean),
+         season_c = season_day - mean(season_day),
+         anom_c = temp_anomaly - mean(temp_anomaly),
+         int_c = intercept_mean - mean(intercept_mean)) %>%
+  ungroup() %>%
+  mutate(species = factor(sp_label(taxon_capture), levels = sp_label(focal_species)),
+         part = factor(part, levels = c("prevalence", "load")))
+
+layer2 %>% count(species, part, name = "n_events") %>%
+  left_join(layer2 %>% distinct(species, part, population) %>% count(species, part, name = "n_sites"),
+            by = c("species", "part"))
+```
+
+## Option A: visual
+
+```{r layer2-visual}
+#| fig-width: 13
+#| fig-height: 10
+# top: contrast against day of season, colored by the temperature anomaly. bottom: contrast
+# against the anomaly, colored by day of season. y = event contrast minus its site's mean
+# (posterior mean, bar +/- 1 posterior sd). lines: least-squares fits (quadratic in season,
+# linear in the anomaly), descriptive.
+# reading: if the contrast follows season in the top row and the colors are mixed along that
+# trend, season carries it; if warmer-than-usual events (red) sit higher at the same point in the
+# season, and the bottom row slopes, temperature beyond season is associated with it.
+p_vs_season = ggplot(layer2, aes(season_day, y)) +
+  geom_hline(yintercept = 0, color = "grey70") +
+  geom_linerange(aes(ymin = y - contrast_sd, ymax = y + contrast_sd, color = temp_anomaly),
+                 alpha = 0.4) +
+  geom_point(aes(color = temp_anomaly), size = 1.2) +
+  geom_smooth(method = "lm", formula = y ~ poly(x, 2), se = FALSE, color = "black",
+              linewidth = 0.5) +
+  scale_color_gradient2(low = "#2166AC", mid = "grey80", high = "#B2182B",
+                        limits = c(-4, 4), oob = scales::squish, name = "temp\nanomaly (C)") +
+  facet_grid(part ~ species, scales = "free") +
+  labs(x = "day of season", y = "event contrast - site mean") +
+  theme_bw(base_size = 9) +
+  theme(strip.text.x = element_text(face = "italic"))
+
+p_vs_anomaly = ggplot(layer2, aes(temp_anomaly, y)) +
+  geom_hline(yintercept = 0, color = "grey70") +
+  geom_vline(xintercept = 0, color = "grey70") +
+  geom_linerange(aes(ymin = y - contrast_sd, ymax = y + contrast_sd, color = season_day),
+                 alpha = 0.4) +
+  geom_point(aes(color = season_day), size = 1.2) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "black", linewidth = 0.5) +
+  scale_color_viridis_c(name = "day of\nseason") +
+  facet_grid(part ~ species, scales = "free") +
+  labs(x = "30-day temperature anomaly (C; relative to site and day of season)",
+       y = "event contrast - site mean") +
+  theme_bw(base_size = 9) +
+  theme(strip.text.x = element_text(face = "italic"))
+
+p_layer2_visual = p_vs_season / p_vs_anomaly +
+  plot_annotation(title = "Tier A/A species: event contrasts against season and against temperature beyond season")
+
+ggsave(file.path(figures_dir, "09_layer2_visual.png"), p_layer2_visual, width = 13, height = 10)
+p_layer2_visual
+```
+
+## Option B: unique and shared parts
+
+```{r layer2-commonality}
+# commonality analysis: how much of the variation in event contrasts (within site) is explained
+# by season alone, by the temperature anomaly alone, and by the two together:
+#   unique season = R2(season + anomaly) - R2(anomaly)
+#   unique temp   = R2(season + anomaly) - R2(season)
+#   shared        = R2(season) + R2(anomaly) - R2(season + anomaly)
+# (shared can be negative: the two then sharpen each other, "suppression"). season enters as a
+# quadratic. by construction the anomaly is uncorrelated with season across all of a species'
+# events, but not exactly within the co-sampled subset, so shared is small but not 0: the
+# anomaly is how this analysis makes them separable.
+# the Q3 overlap: the same model plus the event intercept (overall infection of the event). if
+# the anomaly slope shrinks when the intercept is added, the gap is larger in warm events largely
+# because warm events are high-Bd events (Q3's pattern), not beyond it.
+# least squares on posterior means (descriptive); intervals from a bootstrap over sites (the
+# events of a site resampled together), 1000 draws. they reflect which sites were sampled, not
+# each event's posterior uncertainty.
+r2 = function(f, d) summary(lm(f, data = d))$r.squared
+
+commonality = function(d) {
+  f_s = y ~ season_c + I(season_c^2)
+  f_a = y ~ anom_c
+  f_sa = y ~ season_c + I(season_c^2) + anom_c
+  f_sai = y ~ season_c + I(season_c^2) + anom_c + int_c
+  r_s = r2(f_s, d)
+  r_a = r2(f_a, d)
+  r_sa = r2(f_sa, d)
+  tibble(unique_season = r_sa - r_a,
+         unique_temp = r_sa - r_s,
+         shared = r_s + r_a - r_sa,
+         r2_season_temp = r_sa,
+         r2_with_intercept = r2(f_sai, d),
+         slope_anomaly = unname(coef(lm(f_sa, data = d))["anom_c"]),
+         slope_anomaly_with_intercept = unname(coef(lm(f_sai, data = d))["anom_c"]))
+}
+
+boot_commonality = function(d, n_boot = 1000) {
+  sites = unique(d$population)
+  map(seq_len(n_boot), function(b) {
+    resampled = sample(sites, replace = TRUE)
+    map(resampled, ~ filter(d, population == .x)) %>% list_rbind() %>% commonality()
+  }) %>%
+    list_rbind()
+}
+
+set.seed(929)
+commonality_results = layer2 %>%
+  filter(!is.na(int_c)) %>%
+  group_by(species, part) %>%
+  group_modify(function(d, key) {
+    point = commonality(d) %>% pivot_longer(everything(), names_to = "quantity", values_to = "estimate")
+    boot = boot_commonality(d) %>%
+      pivot_longer(everything(), names_to = "quantity", values_to = "value") %>%
+      group_by(quantity) %>%
+      summarise(lower_95 = quantile(value, 0.025, na.rm = TRUE),
+                upper_95 = quantile(value, 0.975, na.rm = TRUE), .groups = "drop")
+    left_join(point, boot, by = "quantity") %>%
+      mutate(n_events = nrow(d), n_sites = n_distinct(d$population))
+  }) %>%
+  ungroup()
+
+write_csv(commonality_results, file.path(intermediates_dir, "09_layer2_commonality.csv"))
+
+commonality_results %>%
+  mutate(across(c(estimate, lower_95, upper_95), ~ round(.x, 2))) %>%
+  pivot_wider(id_cols = c(species, part, n_events, n_sites), names_from = quantity,
+              values_from = estimate)
+```
+
+```{r layer2-commonality-plot}
+#| fig-width: 11
+#| fig-height: 5
+component_labels = c(unique_season = "season only", shared = "shared",
+                     unique_temp = "temperature beyond season")
+
+p_components = commonality_results %>%
+  filter(quantity %in% names(component_labels)) %>%
+  mutate(component = factor(component_labels[quantity], levels = component_labels)) %>%
+  ggplot(aes(species, estimate, fill = component)) +
+  geom_col(width = 0.7) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  geom_text(data = commonality_results %>% filter(quantity == "r2_with_intercept"),
+            aes(species, estimate, label = sprintf("+int: %.2f", estimate)), inherit.aes = FALSE,
+            vjust = -0.4, size = 2.6) +
+  scale_fill_manual(values = c("season only" = "#56B4E9", shared = "#999999",
+                               "temperature beyond season" = "#D55E00"), name = NULL) +
+  facet_wrap(~ part) +
+  labs(x = NULL, y = "share of within-site variation (R2)",
+       title = "Season vs temperature in the event contrasts (stacked: total R2)",
+       subtitle = "label: R2 with the event intercept added (Q3 overlap)") +
+  theme_bw(base_size = 9) +
+  theme(axis.text.x = element_text(face = "italic"), legend.position = "bottom")
+
+p_slopes = commonality_results %>%
+  filter(quantity %in% c("slope_anomaly", "slope_anomaly_with_intercept")) %>%
+  mutate(model = if_else(quantity == "slope_anomaly", "season + anomaly",
+                         "season + anomaly + intercept")) %>%
+  ggplot(aes(estimate, species, color = model)) +
+  geom_vline(xintercept = 0, color = "grey60") +
+  geom_pointrange(aes(xmin = lower_95, xmax = upper_95), position = position_dodge(width = 0.5)) +
+  scale_color_manual(values = c("season + anomaly" = "#D55E00",
+                                "season + anomaly + intercept" = "#7F7F7F"), name = NULL) +
+  facet_wrap(~ part, scales = "free_x") +
+  labs(x = "contrast change per C of anomaly (bootstrap 95% over sites)", y = NULL,
+       title = "Temperature beyond season, without and with overall infection") +
+  theme_bw(base_size = 9) +
+  theme(axis.text.y = element_text(face = "italic"), legend.position = "bottom")
+
+p_layer2_commonality = p_components | p_slopes
+
+ggsave(file.path(figures_dir, "09_layer2_commonality.png"), p_layer2_commonality,
+       width = 11, height = 5)
+p_layer2_commonality
+```
+
+# Concept diagram
+
+```{r concept-diagram}
+#| fig-width: 11
+#| fig-height: 6.5
+# the paths that tie conditions, season, life history and sampling to the realized contrast, and
+# where each is measured. orange dashed = the Q5 question (conditions -> contrast); grey =
+# paths that confound it; blue = paths estimated in the stage 1 questions.
+nodes = tribble(
+  ~id,        ~x,  ~y,  ~label,
+  "season",   1.0, 3.0, "Season",
+  "weather",  3.4, 4.6, "Weather\n(temperature, rain)",
+  "lifehist", 1.0, 0.9, "Life-history timing\n(breeding, metamorphosis)",
+  "design",   3.4, 0.0, "Survey design\n(when, where, effort)",
+  "stage",    6.0, 0.7, "Who is swabbed\n(stage mix per event)",
+  "siteyear", 6.0, 5.6, "Site & year\n(climate, epizootic history)",
+  "bd",       6.0, 3.3, "Overall Bd\n(prevalence, load)",
+  "contrast", 8.8, 2.2, "Realized contrast\n(subadult - adult)")
+
+edges = tribble(
+  ~from,      ~to,        ~kind,      ~label,
+  "season",   "weather",  "confound", "season x temp r (08 B1)",
+  "season",   "lifehist", "confound", "phenology",
+  "season",   "design",   "confound", "field season",
+  "lifehist", "stage",    "confound", "stage x season SMD (08 B1)",
+  "design",   "stage",    "confound", "event size SMD, co-sampling share",
+  "season",   "bd",       "confound", "Bd seasonality",
+  "weather",  "bd",       "confound", "infection block (09)",
+  "siteyear", "bd",       "stage1",   "",
+  "siteyear", "contrast", "stage1",   "Q2: contrast SD by level",
+  "bd",       "contrast", "stage1",   "Q3: intercept-contrast r",
+  "stage",    "contrast", "confound", "realized vs same-condition (04);\ntime-segregated flag",
+  "weather",  "contrast", "question", "Q5: contrast block (09), Layer 2")
+
+# arrows stop short of the node labels: pull both ends in along the line
+shorten = 0.75
+edge_xy = edges %>%
+  left_join(select(nodes, from = id, x0 = x, y0 = y), by = "from") %>%
+  left_join(select(nodes, to = id, x1 = x, y1 = y), by = "to") %>%
+  mutate(len = sqrt((x1 - x0)^2 + (y1 - y0)^2),
+         xs = x0 + (x1 - x0) * shorten / len, ys = y0 + (y1 - y0) * shorten / len,
+         xe = x1 - (x1 - x0) * shorten / len, ye = y1 - (y1 - y0) * shorten / len,
+         xm = (xs + xe) / 2, ym = (ys + ye) / 2)
+
+edge_colors = c(confound = "grey55", stage1 = "#0072B2", question = "#D55E00")
+
+p_dag = ggplot() +
+  geom_segment(data = edge_xy,
+               aes(x = xs, y = ys, xend = xe, yend = ye, color = kind, linetype = kind),
+               arrow = arrow(length = unit(0.15, "inches"), type = "closed"), linewidth = 0.7) +
+  geom_label(data = filter(edge_xy, label != ""), aes(xm, ym, label = label, color = kind),
+             size = 2.4, label.size = 0, fill = "white", alpha = 0.85, show.legend = FALSE) +
+  geom_label(data = nodes, aes(x, y, label = label), size = 3.2, fontface = "bold",
+             label.padding = unit(0.3, "lines")) +
+  scale_color_manual(values = edge_colors,
+                     labels = c(confound = "confounding path", stage1 = "stage 1 questions",
+                                question = "Q5 question"), name = NULL) +
+  scale_linetype_manual(values = c(confound = "solid", stage1 = "solid", question = "dashed"),
+                        labels = c(confound = "confounding path", stage1 = "stage 1 questions",
+                                   question = "Q5 question"), name = NULL) +
+  coord_cartesian(xlim = c(0, 9.8), ylim = c(-0.6, 6.2)) +
+  labs(title = "What the realized contrast contains") +
+  theme_void(base_size = 10) +
+  theme(legend.position = "bottom")
+
+ggsave(file.path(figures_dir, "09_concept_diagram.png"), p_dag, width = 11, height = 6.5)
+p_dag
+```

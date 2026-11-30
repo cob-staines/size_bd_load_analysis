@@ -1,0 +1,964 @@
+---
+title: "Context: what goes together, across and within species"
+output:
+  html_document:
+    toc: true
+---
+
+Purpose: descriptive context for the discussion, no models. Which variables go together and so
+cannot be told apart, across species (the traits Q4 uses or leaves out) and within species (life
+stage, season, environmental conditions, sampling effort). README "Questions" -> "Context".
+
+Two rules:
+
+- **no Bd in any role but one**: the only infection values here are the stage 1 mean contrasts,
+  shown next to the traits in A as a reference column. The lag windows in B are related to stage,
+  season and effort, never to Bd: choosing a window by how well it predicts infection would tune
+  on results (CLAUDE.md, modeling conventions)
+- **descriptive numbers**: correlations, standardized mean differences (SMD) and phylogenetic
+  signal statistics describe these 31 species and their sampling. The p values of the
+  phylogenetic signal tests are frequentist (permutation / likelihood ratio) and are read as
+  descriptions, not as evidence for a claim
+
+Run order: needs `01_contrast_tiers.Rmd` (species table) and `03_contrast_analysis.Rmd`
+(mean contrasts). Reads the daily weather cache directly (no new download: the cache holds 366
+days before each cell's first swab and no window up to 365 days misses a day, checked
+2026-11-28).
+
+```{r setup}
+#| output: false
+librarian::shelf(tidyverse, here, ape, phytools, ggtree, aplot, patchwork, ggrepel, arrow)
+# phytools loads the maps package, whose map() masks purrr::map(): call purrr::map() explicitly
+
+# add_contrast_groups() (events, site-years), stage_climate_balance() (stage smds, the same
+# measure as 01's smd_* columns), within_diff()
+source(here("size_bd_contrast", "contrast_data_functions.R"))
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+figures_dir = here("size_bd_contrast", "figures")
+
+# stage 1 data (size_bd_unified/01_model_data.Rmd), as in 01 and 04
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+
+# species table (01): inclusion, co-sampling, tiers, time-segregated flag, stage smds
+species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),
+                         show_col_types = FALSE) %>%
+  filter(include)
+included = sort(species_table$taxon_capture)
+
+contrast_data = brms_data %>%
+  filter(taxon_capture %in% included) %>%
+  add_contrast_groups()
+
+# "rana_sierrae" -> "R. sierrae"
+sp_label = function(x) {
+  parts = str_split_fixed(x, "_", 2)
+  paste0(toupper(substr(parts[, 1], 1, 1)), ". ", parts[, 2])
+}
+
+z = function(x) as.numeric(scale(x))
+
+length(included)   # expected: 31
+```
+
+# A. Across species
+
+Which traits go together across the 31 species, and how they line up with the phylogeny. This
+is the evidence behind what the predictive model (Q4) leaves out (README "Downstream models" ->
+"Left out"): species climate as a region label, body size with habitat breadth, and the extended
+larval period mostly within *Rana*.
+
+## Species traits
+
+```{r species-traits}
+# habitat breadth and aquatic index: IUCN habitat metrics (as in 05)
+habitat = read_csv(here("size_bd_unified", "intermediates", "iucn_habitat_metrics.csv"),
+                   show_col_types = FALSE) %>%
+  select(taxon_capture, habitat_breadth, aquatic_index)
+
+# age at metamorphosis (D direct, R < 2 months, M 2-12 months, E > 12 months), as in 05. the
+# first data row holds the code legend, so rows without a species are dropped
+species_notes = read_csv(here("data", "species_notes_2026-11-26.csv"), show_col_types = FALSE,
+                         name_repair = "unique_quiet") %>%
+  filter(!is.na(species)) %>%
+  transmute(taxon_capture = species, age_metamorphosis = `Age at Metamorphosis`)
+
+# species climate: CHELSA bioclim 1981-2010, mean over each species' sites
+# (size_bd_unified/site_bioclim.Rmd)
+species_climate = read_csv(here("size_bd_unified", "intermediates", "species_bioclim.csv"),
+                           show_col_types = FALSE) %>%
+  select(taxon_capture,
+         bio1_temp_mean = bio1_temp_mean_mean,
+         bio4_temp_seasonality = bio4_temp_seasonality_mean,
+         bio12_precip_annual = bio12_precip_annual_mean,
+         bio15_precip_seasonality = bio15_precip_seasonality_mean)
+
+# sampled adult body size: median svl of adult swabs in the stage 1 data. a description of the
+# animals sampled, not a literature trait (and for svl-staged species bounded below by the
+# cutoff). r. luteiventris has no svl (a 25 mm placeholder, README "Left out"): NA
+adult_size = contrast_data %>%
+  filter(life_stage_simple == "adult", taxon_capture != "rana_luteiventris") %>%
+  group_by(taxon_capture) %>%
+  summarise(adult_svl_mm = median(svl_mm, na.rm = TRUE), .groups = "drop")
+
+# region: country, with the usa split at 100 W (the sierra nevada / western species vs the
+# eastern ones). per species the region holding most of its swabs, and that share. the projects
+# (a stand-in for lab: one lab per project) are counted as well
+species_region = contrast_data %>%
+  mutate(geo_region = case_when(country == "usa" & site_longitude < -100 ~ "western US",
+                                country == "usa" ~ "eastern US",
+                                TRUE ~ str_to_title(country))) %>%
+  group_by(taxon_capture) %>%
+  mutate(n_projects = n_distinct(project)) %>%
+  count(taxon_capture, geo_region, n_projects) %>%
+  mutate(share_main_region = n / sum(n)) %>%
+  slice_max(n, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  select(taxon_capture, geo_region, share_main_region, n_projects)
+
+# stage 1 mean contrasts (posterior means, 03): the one infection quantity in this script
+stage1_contrasts = read_csv(file.path(intermediates_dir, "03_predictive_responses.csv"),
+                            show_col_types = FALSE) %>%
+  select(taxon_capture, part, contrast_mean) %>%
+  pivot_wider(names_from = part, values_from = contrast_mean, names_prefix = "contrast_")
+
+species_traits = tibble(taxon_capture = included) %>%
+  left_join(habitat, by = "taxon_capture") %>%
+  left_join(species_notes, by = "taxon_capture") %>%
+  mutate(extended_larval = age_metamorphosis == "E",
+         genus = str_extract(taxon_capture, "^[a-z]+")) %>%
+  left_join(adult_size, by = "taxon_capture") %>%
+  left_join(species_climate, by = "taxon_capture") %>%
+  left_join(species_region, by = "taxon_capture") %>%
+  left_join(stage1_contrasts, by = "taxon_capture") %>%
+  left_join(select(species_table, taxon_capture, flag_time_segregated), by = "taxon_capture")
+
+write_csv(species_traits, file.path(intermediates_dir, "08_context_species_traits.csv"))
+
+# missing values (expected: adult svl for r. luteiventris, load contrast for b. faber)
+species_traits %>%
+  summarise(across(everything(), ~ sum(is.na(.x)))) %>%
+  pivot_longer(everything(), names_to = "column", values_to = "n_missing") %>%
+  filter(n_missing > 0)
+
+species_traits %>% count(geo_region, extended_larval)
+```
+
+## A1. Phylogeny and traits
+
+```{r tree-heatmap}
+#| fig-width: 12
+#| fig-height: 9
+tree = keep.tip(read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk")), included)
+
+# continuous traits, standardized across the 31 species (z: sd units from the species mean), so
+# one color scale fits all. climate as in the screen: precipitation on log
+trait_cols = c("log habitat breadth" = "log_hb", "aquatic index" = "aquatic",
+               "log adult SVL" = "log_svl", "mean temp (bio1)" = "bio1",
+               "temp seasonality (bio4)" = "bio4", "log annual precip (bio12)" = "log_bio12",
+               "precip seasonality (bio15)" = "bio15")
+
+trait_z = species_traits %>%
+  transmute(taxon_capture,
+            log_hb = z(log(habitat_breadth)), aquatic = z(aquatic_index),
+            log_svl = z(log(adult_svl_mm)), bio1 = z(bio1_temp_mean),
+            bio4 = z(bio4_temp_seasonality), log_bio12 = z(log(bio12_precip_annual)),
+            bio15 = z(bio15_precip_seasonality)) %>%
+  pivot_longer(-taxon_capture, names_to = "col", values_to = "z") %>%
+  mutate(trait = factor(names(trait_cols)[match(col, trait_cols)], levels = names(trait_cols)))
+
+# heatmap panels share their y (species) with the tree: aplot aligns them by tip label
+heat_theme = theme_minimal(base_size = 10) +
+  theme(axis.text.y = element_blank(), axis.title = element_blank(), panel.grid = element_blank(),
+        axis.text.x = element_text(angle = 45, hjust = 0), legend.position = "bottom",
+        legend.direction = "vertical")
+
+p_traits = ggplot(trait_z, aes(trait, taxon_capture, fill = z)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", na.value = "grey85",
+                       limits = c(-2.5, 2.5), oob = scales::squish, name = "trait (z)") +
+  scale_x_discrete(position = "top") +
+  heat_theme
+
+group_cols = species_traits %>%
+  transmute(taxon_capture,
+            `extended larval` = if_else(extended_larval, "extended larval", "not extended"),
+            region = geo_region) %>%
+  pivot_longer(-taxon_capture, names_to = "col", values_to = "value") %>%
+  mutate(col = factor(col, levels = c("extended larval", "region")))
+
+group_palette = c("extended larval" = "#1B7837", "not extended" = "grey90",
+                  "western US" = "#E69F00", "eastern US" = "#56B4E9",
+                  "Panama" = "#CC79A7", "Brazil" = "#009E73")
+
+p_groups = ggplot(group_cols, aes(col, taxon_capture, fill = value)) +
+  geom_tile(color = "white") +
+  scale_fill_manual(values = group_palette, name = NULL) +
+  scale_x_discrete(position = "top") +
+  heat_theme
+
+# stage 1 mean contrasts (subadult - adult; positive = subadults higher), the reference column
+contrast_cols = species_traits %>%
+  select(taxon_capture, prevalence = contrast_prevalence, load = contrast_load) %>%
+  pivot_longer(-taxon_capture, names_to = "part", values_to = "contrast")
+contrast_lim = max(abs(contrast_cols$contrast), na.rm = TRUE)
+
+p_contrast = ggplot(contrast_cols, aes(part, taxon_capture, fill = contrast)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(low = "#762A83", mid = "white", high = "#E08214", na.value = "grey85",
+                       limits = c(-contrast_lim, contrast_lim), name = "stage 1 contrast") +
+  scale_x_discrete(position = "top") +
+  heat_theme
+
+p_tree = ggtree(tree) +
+  geom_tiplab(aes(label = sp_label(label)), size = 3, fontface = "italic") +
+  hexpand(0.45)
+
+p_a1 = p_traits %>%
+  insert_left(p_tree, width = 1.1) %>%
+  insert_right(p_groups, width = 2 / 7) %>%
+  insert_right(p_contrast, width = 2 / 7)
+
+# aplot objects print to a device (ggsave does not take them in every version)
+png(file.path(figures_dir, "08_context_tree_traits.png"), width = 12, height = 9, units = "in",
+    res = 300)
+print(p_a1)
+invisible(dev.off())
+
+p_a1
+```
+
+## A2. Phylogenetic signal
+
+```{r phylo-signal}
+# how strongly each trait follows the tree, next to the same statistics for the stage 1 mean
+# contrasts. blomberg's K: ~1 = as similar as brownian motion along this tree predicts, < 1 less,
+# > 1 more. pagel's lambda: 0 = no phylogenetic structure, 1 = brownian. both on continuous
+# values only; species with a missing value are dropped for that variable.
+# compare with the predictive model's H2 of the contrasts without traits (05, README "Downstream
+# models"): 0.99 [0.69, 1.00] prevalence, 0.96 [0.56, 1.00] load.
+signal_vars = c("log habitat breadth" = "log(habitat_breadth)",
+                "aquatic index" = "aquatic_index",
+                "log adult SVL" = "log(adult_svl_mm)",
+                "mean temp (bio1)" = "bio1_temp_mean",
+                "temp seasonality (bio4)" = "bio4_temp_seasonality",
+                "log annual precip (bio12)" = "log(bio12_precip_annual)",
+                "precip seasonality (bio15)" = "bio15_precip_seasonality",
+                "stage 1 contrast, prevalence" = "contrast_prevalence",
+                "stage 1 contrast, load" = "contrast_load")
+
+set.seed(828)
+phylo_signal = imap(signal_vars, function(expr, label) {
+  x = with(species_traits, eval(parse(text = expr)))
+  x = setNames(x, species_traits$taxon_capture)
+  x = x[!is.na(x)]
+  tr = keep.tip(tree, names(x))
+  k = phylosig(tr, x, method = "K", test = TRUE, nsim = 999)
+  lam = phylosig(tr, x, method = "lambda", test = TRUE)
+  tibble(variable = label, n = length(x),
+         K = k$K, K_p_perm = k$P,
+         lambda = lam$lambda, lambda_p_lr = lam$P)
+}) %>%
+  list_rbind()
+
+phylo_signal %>% mutate(across(where(is.double), ~ round(.x, 2)))
+```
+
+```{r extended-by-genus}
+# extended larval period is binary, so a cross-tab instead of K / lambda. lithobates is a
+# synonym of rana in some taxonomies (rana sensu lato): both are shown as they are labeled here
+species_traits %>%
+  count(genus, extended_larval) %>%
+  pivot_wider(names_from = extended_larval, values_from = n, values_fill = 0,
+              names_prefix = "extended_")
+```
+
+## A3. Trait correlations
+
+```{r trait-correlations}
+#| fig-width: 8
+#| fig-height: 7
+# spearman (rank) correlations, pairwise complete; n under each value. with ~30 species a
+# correlation of about +/- 0.36 is the size that random pairing exceeds 5% of the time, so read
+# the large ones and the pattern rather than each cell
+cor_data = species_traits %>%
+  transmute(`log habitat breadth` = log(habitat_breadth), `aquatic index` = aquatic_index,
+            `log adult SVL` = log(adult_svl_mm), `mean temp (bio1)` = bio1_temp_mean,
+            `temp seasonality (bio4)` = bio4_temp_seasonality,
+            `log annual precip (bio12)` = log(bio12_precip_annual),
+            `precip seasonality (bio15)` = bio15_precip_seasonality,
+            `extended larval (0/1)` = as.numeric(extended_larval))
+
+cor_long = expand_grid(a = names(cor_data), b = names(cor_data)) %>%
+  filter(match(a, names(cor_data)) < match(b, names(cor_data))) %>%
+  mutate(r = map2_dbl(a, b, ~ cor(cor_data[[.x]], cor_data[[.y]], method = "spearman",
+                                  use = "pairwise.complete.obs")),
+         n = map2_int(a, b, ~ sum(complete.cases(cor_data[[.x]], cor_data[[.y]]))),
+         a = factor(a, levels = names(cor_data)),
+         b = factor(b, levels = rev(names(cor_data))))
+
+p_cor = ggplot(cor_long, aes(a, b, fill = r)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f\nn=%d", r, n)), size = 2.6) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-1, 1)) +
+  labs(x = NULL, y = NULL, fill = "Spearman r",
+       title = "Species traits: rank correlations (31 species)") +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank())
+
+ggsave(file.path(figures_dir, "08_context_trait_correlations.png"), p_cor, width = 8, height = 7)
+p_cor
+
+# the README's body size - habitat breadth figure (log adult SVL vs log habitat breadth,
+# r = 0.71, "Left out"), recomputed here from the sampled adult svl (pearson, as quoted)
+with(species_traits, cor(log(adult_svl_mm), log(habitat_breadth), use = "complete.obs"))
+```
+
+```{r traits-by-extended}
+#| fig-width: 10
+#| fig-height: 4
+# each continuous trait (z) by larval period: does the extended group differ in size, habitat
+# or climate as well? (8 extended species)
+p_ext = trait_z %>%
+  left_join(select(species_traits, taxon_capture, extended_larval), by = "taxon_capture") %>%
+  mutate(group = if_else(extended_larval, "extended", "not extended")) %>%
+  ggplot(aes(group, z, color = group)) +
+  geom_jitter(width = 0.15, height = 0, alpha = 0.7, na.rm = TRUE) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.5, color = "black", linewidth = 0.3,
+               na.rm = TRUE) +
+  facet_wrap(~ trait, nrow = 1, labeller = label_wrap_gen(14)) +
+  scale_color_manual(values = c(extended = "#1B7837", "not extended" = "grey50"), guide = "none") +
+  labs(x = NULL, y = "trait (z)", title = "Traits by larval period (bar: median)") +
+  theme_bw(base_size = 9) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+ggsave(file.path(figures_dir, "08_context_traits_by_extended.png"), p_ext, width = 10, height = 4)
+p_ext
+```
+
+```{r climate-by-region}
+#| fig-width: 8
+#| fig-height: 6
+# species climate against region: if species cluster by region with little overlap, species
+# climate is close to a region label (and, through the labs, to lab)
+p_clim = ggplot(species_traits, aes(bio1_temp_mean, bio12_precip_annual, color = geo_region)) +
+  geom_point(size = 2.5) +
+  geom_text_repel(aes(label = sp_label(taxon_capture)), size = 2.6, fontface = "italic",
+                  max.overlaps = Inf, show.legend = FALSE) +
+  scale_y_log10() +
+  scale_color_manual(values = group_palette[c("western US", "eastern US", "Panama", "Brazil")]) +
+  labs(x = "annual mean temperature (bio1, degrees C; mean over sites)",
+       y = "annual precipitation (bio12, mm; log scale)", color = "region",
+       title = "Species climate by region") +
+  theme_bw(base_size = 10)
+
+ggsave(file.path(figures_dir, "08_context_climate_by_region.png"), p_clim, width = 8, height = 6)
+p_clim
+```
+
+# B. Within species
+
+Where life stage, season, environmental conditions and sampling effort go together. Where they
+do, single-stage events bring condition differences into a species' mean contrast (a realized
+rather than same-condition contrast; README "How to read the results"), and the time-segregated
+flag marks the extreme. Nothing here touches Bd.
+
+## Lag windows
+
+```{r lag-windows}
+# daily weather per 0.05 degree cell (the grid the model data uses): CHIRPS precipitation and
+# CHIRTS daily max temperature (CHIRTS through 2016, CHIRTS-ERA5 from 2017: a window spanning
+# the switch mixes the two products). windows end on the swab date (right-aligned, as the model
+# data's 10- and 30-day columns): temperature = mean daily max over the window, precipitation =
+# sum over the window.
+lag_windows = c(1, 7, 10, 14, 30, 60, 90, 180, 365)
+
+cache_dir = here("python", "environmental_timeseries_pull", "env_cache")
+needed = distinct(contrast_data, cell_id, date)
+
+read_env = function(product) {
+  read_parquet(file.path(cache_dir, paste0(product, ".parquet"))) %>%
+    filter(cell_id %in% unique(needed$cell_id), !is.na(value)) %>%
+    transmute(cell_id, date = as.Date(date), value)
+}
+
+precip_daily = read_env("chirps")
+temp_daily = bind_rows(read_env("chirts_tmax"), read_env("chirts_era5_tmax"))
+
+# the two temperature products should not overlap (expected: 0 duplicated cell-days); if they
+# do, the duplicates are averaged
+temp_daily %>% count(cell_id, date) %>% filter(n > 1) %>% nrow()
+temp_daily = temp_daily %>%
+  group_by(cell_id, date) %>%
+  summarise(value = mean(value), .groups = "drop")
+
+# window sums by cumulative sums: sum over (t - L, t] = cs[t] - cs[t - L]. a window is kept only
+# when all L days are present (gaps in the cache lie outside every window, so none should be
+# lost; checked below). computed per cell, kept only for the swab dates.
+window_values = function(daily, windows, stat, prefix) {
+  daily %>%
+    group_by(cell_id) %>%
+    group_modify(function(d, key) {
+      d = d %>% complete(date = seq(min(date), max(date), by = "day")) %>% arrange(date)
+      ok = !is.na(d$value)
+      cs = cumsum(if_else(ok, d$value, 0))
+      cn = cumsum(ok)
+      keep = d$date %in% needed$date[needed$cell_id == key$cell_id]
+      out = tibble(date = d$date[keep])
+      for (L in windows) {
+        lagged = function(v) c(rep(0, L), head(v, -L))   # value L days earlier, 0 before the start
+        s = (cs - lagged(cs))[keep]
+        n = (cn - lagged(cn))[keep]
+        v = if (stat == "mean") s / L else s
+        out[[paste0(prefix, L)]] = if_else(n == L, v, NA_real_)
+      }
+      out
+    }) %>%
+    ungroup()
+}
+
+lag_data = needed %>%
+  left_join(window_values(temp_daily, lag_windows, "mean", "temp_d"), by = c("cell_id", "date")) %>%
+  left_join(window_values(precip_daily, lag_windows, "sum", "precip_d"), by = c("cell_id", "date"))
+
+# incomplete windows (expected: 0 everywhere)
+lag_data %>% summarise(across(-c(cell_id, date), ~ sum(is.na(.x)))) %>%
+  pivot_longer(everything(), names_to = "window", values_to = "n_missing") %>%
+  filter(n_missing > 0)
+
+# check against the model data: the 30-day temperature and 10-day precipitation windows should
+# reproduce its columns (expected: max differences ~0)
+contrast_data %>%
+  left_join(lag_data, by = c("cell_id", "date")) %>%
+  summarise(max_diff_temp30 = max(abs(temp_d30 - temp_c_30_day_mean)),
+            max_diff_precip10 = max(abs(precip_d10 - precip_mm_10_day_sum)))
+```
+
+```{r swab-data}
+# swab-level data for B:
+#   season_day     days since the species' seasonal origin (size_bd_season/01: the start of the
+#                  quietest stretch of its survey calendar), so a season does not wrap at new year
+#   event_n_swabs  sampling effort: swabs of the species in the swab's event (both stages). note
+#                  that co-sampled events are larger by construction (>= 5 of each stage)
+#   precip_d*      on log1p(mm), as 01's smds (precipitation is right-skewed)
+season_origins = read_csv(here("size_bd_season", "intermediates", "01_season_species_all.csv"),
+                          show_col_types = FALSE) %>%
+  select(taxon_capture, origin_doy)
+
+swab_data = contrast_data %>%
+  left_join(lag_data, by = c("cell_id", "date")) %>%
+  left_join(season_origins, by = "taxon_capture") %>%
+  mutate(season_day = (yday(date) - origin_doy) %% 365,
+         across(starts_with("precip_d"), log1p)) %>%
+  # event ids are built from the population name, and a site can hold several species: group
+  # by species as well
+  group_by(taxon_capture, pop_year_event) %>%
+  mutate(event_n_swabs = n()) %>%
+  ungroup()
+
+# one row per event (most events are a single day): mean conditions, swabs per stage
+event_data = swab_data %>%
+  group_by(taxon_capture, population, pop_year, pop_year_event) %>%
+  summarise(across(c(season_day, starts_with("temp_d"), starts_with("precip_d")), mean),
+            n_adult = sum(life_stage_simple == "adult"),
+            n_subadult = sum(life_stage_simple == "subadult"),
+            .groups = "drop") %>%
+  mutate(composition = case_when(n_adult > 0 & n_subadult > 0 ~ "both stages",
+                                 n_subadult > 0 ~ "subadults only",
+                                 TRUE ~ "adults only"))
+
+# species order for the panels: not flagged first, then time-segregated; within each, by the
+# share of swabs in co-sampled events (most co-sampled first)
+species_order = species_table %>%
+  arrange(flag_time_segregated, desc(pct_swabs_in_co_event)) %>%
+  pull(taxon_capture)
+```
+
+## B1. Separability by species
+
+```{r separability}
+#| fig-width: 10
+#| fig-height: 10
+# per species, subadult - adult smds (pooled-sd units, the 01 measure) within site-year: do the
+# two stages, swabbed in the same site and year, differ in when, in what conditions and in what
+# size of event? plus the within-site-year correlation between season and temperature (events):
+# where it is high, season and weather cannot be told apart within a year.
+balance_vars = c(season_day = "season_day", temp30 = "temp_d30", precip10 = "precip_d10",
+                 effort = "event_n_swabs")
+stage_smd = stage_climate_balance(swab_data, vars = balance_vars)
+
+# check: the temperature and precipitation smds should equal 01's (same windows, same measure)
+stage_smd %>%
+  left_join(select(species_table, taxon_capture, smd_temp_popyear, smd_precip_popyear),
+            by = "taxon_capture") %>%
+  summarise(max_diff_temp = max(abs(smd_temp30_popyear - smd_temp_popyear), na.rm = TRUE),
+            max_diff_precip = max(abs(smd_precip10_popyear - smd_precip_popyear), na.rm = TRUE))
+
+within_cor = function(x, y, g) {
+  x = x - ave(x, g)
+  y = y - ave(y, g)
+  if (sum(x^2) == 0 || sum(y^2) == 0) NA_real_ else sum(x * y) / sqrt(sum(x^2) * sum(y^2))
+}
+
+season_temp = event_data %>%
+  group_by(taxon_capture) %>%
+  summarise(cor_season_temp30 = within_cor(season_day, temp_d30, pop_year),
+            n_events = n(),
+            median_events_per_site_year = median(table(pop_year)),
+            .groups = "drop")
+
+separability = species_table %>%
+  select(taxon_capture, flag_time_segregated, tier_hu, tier_mu, pct_swabs_in_co_event) %>%
+  left_join(stage_smd, by = "taxon_capture") %>%
+  left_join(season_temp, by = "taxon_capture")
+
+write_csv(separability, file.path(intermediates_dir, "08_context_separability.csv"))
+
+sep_metrics = c("season day" = "smd_season_day_popyear",
+                "30-day temp" = "smd_temp30_popyear",
+                "10-day precip" = "smd_precip10_popyear",
+                "event size" = "smd_effort_popyear",
+                "season x temp (r)" = "cor_season_temp30")
+
+sep_long = separability %>%
+  select(taxon_capture, flag_time_segregated, all_of(unname(sep_metrics))) %>%
+  pivot_longer(all_of(unname(sep_metrics)), names_to = "col", values_to = "value") %>%
+  mutate(metric = factor(names(sep_metrics)[match(col, sep_metrics)], levels = names(sep_metrics)),
+         species = factor(sp_label(taxon_capture), levels = rev(sp_label(species_order))),
+         group = if_else(flag_time_segregated, "time-segregated", "not flagged"))
+
+p_sep = ggplot(sep_long, aes(metric, species, fill = value)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = if_else(is.na(value), "", sprintf("%.2f", value))), size = 2.5) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", na.value = "grey85",
+                       limits = c(-2, 2), oob = scales::squish, name = "SMD / r") +
+  facet_grid(group ~ ., scales = "free_y", space = "free_y") +
+  labs(x = NULL, y = NULL,
+       title = "Stage separation within site-years",
+       subtitle = "SMD subadult - adult (positive: subadults later / warmer / wetter / in larger events)") +
+  theme_minimal(base_size = 9) +
+  theme(axis.text.y = element_text(face = "italic"), panel.grid = element_blank())
+
+p_share = separability %>%
+  mutate(species = factor(sp_label(taxon_capture), levels = rev(sp_label(species_order))),
+         group = if_else(flag_time_segregated, "time-segregated", "not flagged")) %>%
+  ggplot(aes("co-sampled\nswabs (%)", species, fill = pct_swabs_in_co_event)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(pct_swabs_in_co_event)), size = 2.5) +
+  scale_fill_gradient(low = "white", high = "grey40", limits = c(0, 100), name = "%") +
+  facet_grid(group ~ ., scales = "free_y", space = "free_y") +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 9) +
+  theme(axis.text.y = element_blank(), panel.grid = element_blank(),
+        strip.text = element_blank())
+
+p_b1 = p_sep + p_share + plot_layout(widths = c(5, 1), guides = "collect")
+
+ggsave(file.path(figures_dir, "08_context_separability.png"), p_b1, width = 10, height = 10)
+p_b1
+```
+
+## B2. Lag profiles
+
+```{r lag-profiles}
+#| fig-width: 12
+#| fig-height: 14
+# stage smd for every window, within site-year (same season: timing) and within site (across
+# years too). long windows barely change within a season, so their within-site-year smd should
+# fall toward 0 while the within-site one can stay: how the window length changes the stage
+# separation, with the 10 / 30-day windows of the models somewhere along it.
+lag_vars = c(setNames(paste0("temp_d", lag_windows), paste0("temp_", lag_windows)),
+             setNames(paste0("precip_d", lag_windows), paste0("lprecip_", lag_windows)))
+
+lag_smd = stage_climate_balance(swab_data, vars = lag_vars) %>%
+  pivot_longer(-taxon_capture, names_to = "col", values_to = "smd") %>%
+  extract(col, c("variable", "window", "level"), "^smd_(temp|lprecip)_(\\d+)_(overall|pop|popyear)$",
+          convert = TRUE) %>%
+  filter(level != "overall") %>%
+  mutate(variable = if_else(variable == "temp", "temperature", "precipitation"),
+         level = if_else(level == "popyear", "within site-year", "within site"),
+         species = factor(sp_label(taxon_capture), levels = sp_label(species_order)))
+
+write_csv(lag_smd, file.path(intermediates_dir, "08_context_lag_smd.csv"))
+
+p_lag = ggplot(lag_smd, aes(window, smd, color = variable, linetype = level)) +
+  geom_hline(yintercept = 0, color = "grey60") +
+  geom_line(na.rm = TRUE) +
+  geom_point(size = 0.8, na.rm = TRUE) +
+  scale_x_log10(breaks = c(1, 7, 30, 90, 365)) +
+  scale_color_manual(values = c(temperature = "#D55E00", precipitation = "#0072B2")) +
+  facet_wrap(~ species, ncol = 5) +
+  labs(x = "window (days, log scale)", y = "SMD subadult - adult", color = NULL, linetype = NULL,
+       title = "Stage separation by lag window",
+       subtitle = "ordered: not flagged (most co-sampled first), then time-segregated") +
+  theme_bw(base_size = 9) +
+  theme(strip.text = element_text(face = "italic"), legend.position = "top")
+
+ggsave(file.path(figures_dir, "08_context_lag_profiles.png"), p_lag, width = 12, height = 14)
+p_lag
+```
+
+```{r window-correlations}
+#| fig-width: 10
+#| fig-height: 9
+# how similar the windows are, pooled over species (events): within site-year (event minus its
+# site-year mean: the variation the event intercepts face) and between site-years within a site
+# (site-year mean minus its site mean: the between-year variation). near-1 neighbours carry the
+# same information; a window choice matters only where they part.
+lag_cols = c(paste0("temp_d", lag_windows), paste0("precip_d", lag_windows))
+
+within_sy = event_data %>%
+  group_by(taxon_capture, pop_year) %>%
+  mutate(across(all_of(lag_cols), ~ .x - mean(.x))) %>%
+  ungroup()
+
+between_sy = event_data %>%
+  group_by(taxon_capture, population, pop_year) %>%
+  summarise(across(all_of(lag_cols), mean), .groups = "drop") %>%
+  group_by(taxon_capture, population) %>%
+  mutate(across(all_of(lag_cols), ~ .x - mean(.x))) %>%
+  ungroup()
+
+# correlation of centered values (no recentering: the means are 0 by construction within groups)
+centered_cor = function(df, cols) {
+  m = as.matrix(df[, cols])
+  keep = colSums(m^2) > 0
+  out = matrix(NA_real_, length(cols), length(cols), dimnames = list(cols, cols))
+  out[keep, keep] = crossprod(m[, keep]) / sqrt(outer(colSums(m[, keep]^2), colSums(m[, keep]^2)))
+  out
+}
+
+window_cor = purrr::map(list("within site-year" = within_sy, "between site-years" = between_sy),
+                 function(df) {
+  purrr::map(c(temperature = "temp_d", precipitation = "precip_d"), function(prefix) {
+    cols = paste0(prefix, lag_windows)
+    centered_cor(df, cols) %>%
+      as_tibble(rownames = "a") %>%
+      pivot_longer(-a, names_to = "b", values_to = "r") %>%
+      mutate(across(c(a, b), ~ factor(as.integer(str_remove(.x, prefix)), levels = lag_windows)))
+  }) %>%
+    list_rbind(names_to = "variable")
+}) %>%
+  list_rbind(names_to = "level") %>%
+  mutate(level = factor(level, levels = c("within site-year", "between site-years")))
+
+p_wcor = ggplot(window_cor, aes(a, b, fill = r)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f", r)), size = 2.2) +
+  # squish: rounding puts the diagonal a hair above 1 (1 + 4e-16), which limits = c(-1, 1)
+  # would turn into NA (grey)
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-1, 1),
+                       oob = scales::squish) +
+  facet_grid(variable ~ level) +
+  labs(x = "window (days)", y = "window (days)", fill = "r",
+       title = "Correlation between lag windows (events, all species)") +
+  theme_minimal(base_size = 9) +
+  theme(panel.grid = element_blank())
+
+ggsave(file.path(figures_dir, "08_context_window_correlations.png"), p_wcor, width = 10, height = 9)
+p_wcor
+```
+
+## B3. Example species
+
+```{r example-species}
+#| fig-width: 14
+#| fig-height: 7
+# stage, season, temperature and effort in one view, for species that span the range:
+#   p. crucifer, r. pipiens  stages separated in time (subadults in warmer conditions)
+#   r. sierrae               co-sampled, data-rich
+#   r. muscosa               balanced weather, yet a mostly realized prevalence contrast
+#   a. canorus               the stage mix shifts within resurvey runs (adults, then metamorphs)
+# top: events by season day and 30-day temperature (point size = swabs, color = which stages);
+# bottom: swabs per week by stage
+example_species = c("pseudacris_crucifer", "rana_pipiens", "rana_sierrae", "rana_muscosa",
+                    "anaxyrus_canorus")
+
+ex_events = event_data %>%
+  filter(taxon_capture %in% example_species) %>%
+  mutate(species = factor(sp_label(taxon_capture), levels = sp_label(example_species)))
+ex_swabs = swab_data %>%
+  filter(taxon_capture %in% example_species) %>%
+  mutate(species = factor(sp_label(taxon_capture), levels = sp_label(example_species)))
+
+stage_palette = c("adults only" = "#0072B2", "subadults only" = "#E69F00",
+                  "both stages" = "#009E73", adult = "#0072B2", subadult = "#E69F00")
+
+p_ex_events = ggplot(ex_events, aes(season_day, temp_d30, size = n_adult + n_subadult,
+                                    color = composition)) +
+  geom_point(alpha = 0.6) +
+  scale_color_manual(values = stage_palette[c("adults only", "subadults only", "both stages")]) +
+  scale_size_area(max_size = 5) +
+  facet_wrap(~ species, nrow = 1, scales = "free") +
+  labs(x = NULL, y = "30-day mean max temp (C)", color = "event", size = "swabs") +
+  theme_bw(base_size = 9) +
+  theme(strip.text = element_text(face = "italic"))
+
+p_ex_counts = ggplot(ex_swabs, aes(season_day, fill = life_stage_simple)) +
+  geom_histogram(binwidth = 7, boundary = 0) +
+  scale_fill_manual(values = stage_palette[c("adult", "subadult")]) +
+  facet_wrap(~ species, nrow = 1, scales = "free") +
+  labs(x = "days since the species' season origin", y = "swabs per week", fill = "stage") +
+  theme_bw(base_size = 9) +
+  theme(strip.text = element_blank())
+
+p_b3 = p_ex_events / p_ex_counts + plot_layout(heights = c(3, 2))
+
+ggsave(file.path(figures_dir, "08_context_example_species.png"), p_b3, width = 14, height = 7)
+p_b3
+```
+
+## B4. Season tracks
+
+```{r season-tracks}
+#| fig-width: 16
+#| fig-height: 14
+# one column per species, six tracks on a shared day-of-season axis: who was swabbed when, how
+# big they were, how infected each stage was, and the conditions. reading down a column shows
+# whether the stages were sampled in the same weeks (the contrast compares them within events)
+# or in different weeks (the realized contrast then also carries "when": season, temperature,
+# survey effort). regional pairs, confounded | separable: each pair shares region, lab, assay
+# and climate, so the difference between its two columns is sampling and life history, not
+# region (2026-11-29):
+#   eastern US   p. crucifer (subadults in other, ~2.8 sd warmer weeks) | r. clamitans (A/A)
+#   panama       l. warszewitschii (time-segregated: subadults may-jul, adults nov-dec; season,
+#                not temperature) | s. flotator (53% of swabs co-sampled)
+#   western US   a. canorus (stage mix shifts through resurvey runs) | r. sierrae (A/A)
+# considered and left out: r. cascadae (A/A, 56% co-sampled, all stage smds ~0) would look like
+#   r. sierrae here, so it adds nothing new to this figure; its role is elsewhere: the "no
+#   relationship" case of Q3 (intercept-contrast correlations near 0 with informed sds) and a
+#   Q2 profile with most load variation between years (site-year share 0.78). r. muscosa
+#   (realized prevalence contrast despite balanced weather) is told in the text (Q1 nuance).
+#   r. luteiventris (the most extreme confounding: season, temperature and rain) has no svl and
+#   23 subadults; a sentence pointing to B1 rather than a column
+# x axis: calendar time in weekly bins, labelled by month. days run on from the species' season
+# origin (origin day of year + day of season, so up to ~730): a season that crosses new year
+# continues to the right instead of wrapping. raw data pooled over sites and years, so a week's
+# values mix sites and years (a description of the data, not of the model). tracks:
+#   1 sampling     swabs per week by stage
+#   2 size         svl x week: within each week the svl distribution scaled to its most frequent
+#                  bin (= 1), as in the manuscript's seasonal size-structure figure; weeks with
+#                  < 10 swabs left out; dashed = svl cutoff (svl-staged species are split at it
+#                  by definition)
+#   3 prevalence   share of Bd-positive swabs per week and stage (>= 5 swabs; point size = swabs)
+#   4 load         mean log10 load density among positives per week and stage (>= 3 positives)
+#   5 temperature  30-day mean daily max temperature. line and band: climatology, the median and
+#                  10-90% range over every cached day (all years) at the species' sites in that
+#                  week of the season; points: median at the week's swab site-dates (what the
+#                  swabbed animals experienced). points off the line = sampling in unusual
+#                  conditions; no point = no sampling that week
+#   6 rain         30-day precipitation sum (mm), the same layers, on a log1p axis. in the tropics
+#                  rainfall marks the season more than temperature. 30 days, not the models' 10:
+#                  the track describes the season, so the smoother window that matches temperature
+#                  (B1's precipitation smd and 01 use the 10-day sum; not the same quantity)
+# raw Bd values are compared within a species only (labs differ). metamorphs are not included
+# (stage 1 data: subadults and adults).
+source(here("size_bd_unified", "svl_stage_cutoffs.R"))   # svl_cutoff_species()
+
+# column order: pairs side by side (confounded, separable), eastern US, panama, western US
+track_species = c("pseudacris_crucifer", "rana_clamitans",
+                  "lithobates_warszewitschii", "silverstoneia_flotator",
+                  "anaxyrus_canorus", "rana_sierrae")
+
+# column labels: species, tiers, flag, co-sampled share and stage x season smd (B1)
+track_labels = separability %>%
+  filter(taxon_capture %in% track_species) %>%
+  left_join(season_origins, by = "taxon_capture") %>%
+  mutate(label = paste0(sp_label(taxon_capture), "\n",
+                        "tier ", tier_hu, "/", tier_mu,
+                        if_else(flag_time_segregated, ", time-segregated", ""), "\n",
+                        round(pct_swabs_in_co_event), "% swabs co-sampled; season SMD ",
+                        sprintf("%.1f", smd_season_day_popyear))) %>%
+  select(taxon_capture, label)
+track_levels = track_labels$label[match(track_species, track_labels$taxon_capture)]
+
+track_data = swab_data %>%
+  filter(taxon_capture %in% track_species) %>%
+  left_join(track_labels, by = "taxon_capture") %>%
+  mutate(species = factor(label, levels = track_levels),
+         # center of the swab's week, as an unwrapped calendar day (see the x axis note above)
+         week = origin_doy + (floor(season_day / 7) + 0.5) * 7,
+         positive = .data[[response_col]] > 0,
+         log10_load = if_else(positive, log10(.data[[response_col]]), NA_real_))
+
+# every track gets each species' full week range, so the columns line up across tracks
+week_range = track_data %>%
+  group_by(species) %>%
+  reframe(week = range(week) + c(-3.5, 3.5))
+
+# 1 sampling
+effort = track_data %>% count(species, week, life_stage_simple)
+
+# 2 size: 20 svl bins per species over its own range
+svl_tiles = track_data %>%
+  filter(!is.na(svl_mm)) %>%
+  group_by(species) %>%
+  mutate(bw = (max(svl_mm) - min(svl_mm)) / 20,
+         svl_bin = min(svl_mm) + (pmin(floor((svl_mm - min(svl_mm)) / bw), 19) + 0.5) * bw) %>%
+  group_by(species, week) %>%
+  filter(n() >= 10) %>%
+  ungroup() %>%
+  count(species, week, svl_bin, bw) %>%
+  group_by(species, week) %>%
+  mutate(density = n / max(n)) %>%
+  ungroup()
+
+svl_cut = svl_cutoff_species(track_species) %>%
+  filter(!is.na(svl_mm_cutoff)) %>%
+  left_join(track_labels, by = "taxon_capture") %>%
+  mutate(species = factor(label, levels = track_levels))
+
+# 3, 4 Bd by week and stage
+bd_week = track_data %>%
+  group_by(species, week, life_stage_simple) %>%
+  summarise(n = n(), n_pos = sum(positive), prevalence = mean(positive),
+            mean_log10_load = if (any(positive)) mean(log10_load, na.rm = TRUE) else NA_real_,
+            .groups = "drop")
+
+# 5, 6 conditions at swab dates (points): one value per site-date (not per swab). precip_d30
+# holds log1p(mm) (swab data), back-transformed to mm here
+cond_week = track_data %>%
+  distinct(species, population, date, week, temp_d30, precip_d30) %>%
+  mutate(precip_mm = expm1(precip_d30)) %>%
+  group_by(species, week) %>%
+  summarise(temp_median = median(temp_d30), temp_lo = quantile(temp_d30, 0.1),
+            temp_hi = quantile(temp_d30, 0.9),
+            precip_median = median(precip_mm), precip_lo = quantile(precip_mm, 0.1),
+            precip_hi = quantile(precip_mm, 0.9), .groups = "drop")
+
+# 5, 6 climatology (line and band): 30-day mean daily max temperature and 30-day rain sum
+# for every cached day at the cells of each species' sites, from the daily cache read in "Lag
+# windows". the cache spans each cell from 366 days before its first swab to dec 2025, with gaps
+# in some cells' unsurveyed years: the climatology averages the years cached for those cells
+# (2000s-2020s), not a fixed 30-year normal. kept to the weeks each species was sampled in, so the
+# columns keep their sampled season.
+track_cells = track_data %>% distinct(taxon_capture, species, cell_id)
+
+all_day_window = function(daily, L, stat) {
+  daily %>%
+    filter(cell_id %in% track_cells$cell_id) %>%
+    group_by(cell_id) %>%
+    group_modify(function(d, key) {
+      d = d %>% complete(date = seq(min(date), max(date), by = "day")) %>% arrange(date)
+      ok = !is.na(d$value)
+      cs = cumsum(if_else(ok, d$value, 0))
+      cn = cumsum(ok)
+      lagged = function(v) c(rep(0, L), head(v, -L))
+      s = cs - lagged(cs)
+      v = if (stat == "mean") s / L else s
+      tibble(date = d$date, value = if_else(cn - lagged(cn) == L, v, NA_real_)) %>%
+        filter(!is.na(value))
+    }) %>%
+    ungroup()
+}
+
+clim_daily = full_join(all_day_window(temp_daily, 30, "mean") %>% rename(temp30 = value),
+                       all_day_window(precip_daily, 30, "sum") %>% rename(precip30 = value),
+                       by = c("cell_id", "date"))
+
+week_bounds = week_range %>% group_by(species) %>% summarise(lo = min(week), hi = max(week))
+
+clim_week = track_cells %>%
+  inner_join(clim_daily, by = "cell_id", relationship = "many-to-many") %>%
+  left_join(season_origins, by = "taxon_capture") %>%
+  mutate(week = origin_doy + (floor(((yday(date) - origin_doy) %% 365) / 7) + 0.5) * 7) %>%
+  inner_join(week_bounds, by = "species") %>%
+  filter(week >= lo, week <= hi) %>%
+  group_by(species, week) %>%
+  summarise(temp_median = median(temp30, na.rm = TRUE),
+            temp_lo = quantile(temp30, 0.1, na.rm = TRUE),
+            temp_hi = quantile(temp30, 0.9, na.rm = TRUE),
+            precip_median = median(precip30, na.rm = TRUE),
+            precip_lo = quantile(precip30, 0.1, na.rm = TRUE),
+            precip_hi = quantile(precip30, 0.9, na.rm = TRUE),
+            .groups = "drop")
+
+# years behind the climatology, per species (for the caption)
+clim_years = track_cells %>%
+  inner_join(clim_daily, by = "cell_id", relationship = "many-to-many") %>%
+  group_by(species) %>%
+  summarise(first_year = min(year(date)), last_year = max(year(date)),
+            n_cells = n_distinct(cell_id), .groups = "drop")
+clim_years
+
+stage_colors = c(adult = "#0072B2", subadult = "#E69F00")
+
+# month axis: breaks at the first of every other month (jan, mar, ...), in this year and the next
+# (unwrapped days > 365), labelled with the month's short name. the same functions serve every
+# column, whatever its range
+month_starts = yday(make_date(2001, 1:12, 1))
+month_breaks = function(lims) {
+  b = c(month_starts, month_starts + 365)[c(TRUE, FALSE)]
+  b[b >= lims[1] & b <= lims[2]]
+}
+month_labels = function(x) month.abb[month(as.Date((x - 1) %% 365, origin = "2001-01-01"))]
+
+# shared track layout: free scales per species, x range fixed by week_range, strip on top track only
+track = function(p, y_label, top = FALSE, bottom = FALSE) {
+  p +
+    geom_blank(data = week_range, aes(x = week), inherit.aes = FALSE) +
+    facet_wrap(~ species, nrow = 1, scales = "free") +
+    scale_x_continuous(breaks = month_breaks, labels = month_labels) +
+    labs(x = NULL, y = y_label) +
+    theme_bw(base_size = 9) +
+    theme(strip.text = if (top) element_text(hjust = 0, size = 7.5) else element_blank(),
+          strip.background = element_blank(),
+          axis.text.x = if (bottom) element_text() else element_blank(),
+          axis.ticks.x = if (bottom) element_line() else element_blank(),
+          legend.position = "right")
+}
+
+p_t_effort = track(
+  ggplot(effort, aes(week, n, fill = life_stage_simple)) +
+    geom_col(width = 7) +
+    scale_fill_manual(values = stage_colors, name = "stage"),
+  "swabs / week", top = TRUE)
+
+p_t_svl = track(
+  ggplot(svl_tiles, aes(week, svl_bin, fill = density)) +
+    geom_tile(aes(height = bw), width = 7) +
+    geom_hline(data = svl_cut, aes(yintercept = svl_mm_cutoff), linetype = "dashed",
+               color = "grey20") +
+    scale_fill_viridis_c(option = "magma", direction = -1, name = "SVL density\n(week max = 1)"),
+  "SVL (mm)")
+
+p_t_prev = track(
+  ggplot(filter(bd_week, n >= 5), aes(week, prevalence, color = life_stage_simple)) +
+    geom_point(aes(size = n), alpha = 0.7) +
+    scale_color_manual(values = stage_colors, name = "stage") +
+    scale_size_area(max_size = 3, name = "swabs") +
+    scale_y_continuous(limits = c(0, 1)),
+  "prevalence")
+
+p_t_load = track(
+  ggplot(filter(bd_week, n_pos >= 3), aes(week, mean_log10_load, color = life_stage_simple)) +
+    geom_point(aes(size = n_pos), alpha = 0.7) +
+    scale_color_manual(values = stage_colors, guide = "none") +
+    scale_size_area(max_size = 3, name = "positives"),
+  "log10 load\n(positives)")
+
+p_t_temp = track(
+  ggplot(clim_week, aes(week, temp_median)) +
+    geom_ribbon(aes(ymin = temp_lo, ymax = temp_hi), fill = "#D55E00", alpha = 0.2) +
+    geom_line(color = "#D55E00") +
+    geom_point(data = cond_week, size = 0.7, color = "grey20"),
+  "30-day temp (C)")
+
+p_t_precip = track(
+  ggplot(clim_week, aes(week, precip_median)) +
+    geom_ribbon(aes(ymin = precip_lo, ymax = precip_hi), fill = "#0072B2", alpha = 0.2) +
+    geom_line(color = "#0072B2") +
+    geom_point(data = cond_week, size = 0.7, color = "grey20") +
+    scale_y_continuous(trans = "log1p", breaks = c(0, 10, 30, 100, 300, 1000)),
+  "30-day rain (mm)", bottom = TRUE)
+
+p_b4 = (p_t_effort / p_t_svl / p_t_prev / p_t_load / p_t_temp / p_t_precip) +
+  plot_layout(heights = c(1, 1.3, 1, 1, 0.8, 0.8)) +
+  plot_annotation(title = "Season tracks: sampling, size, infection and conditions on one time axis",
+                  caption = paste("Raw data pooled over sites and years; Bd values comparable within a species only.",
+                                  "30-day temperature and rain: line and band = climatology at the species' sites (median, 10-90%,",
+                                  "all cached days 2003-2025 where available); points = median at swab dates."))
+
+ggsave(file.path(figures_dir, "08_context_season_tracks.png"), p_b4, width = 16, height = 14)
+p_b4
+```

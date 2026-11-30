@@ -97,7 +97,7 @@ Stage 1 (per species, separately for prevalence and load):
   subadults hit disproportionately in high-Bd sites, years or events, or does the gap close when
   everyone is infected?)
 
-Downstream (Downstream models):
+Stage 2 (Downstream models):
 
 - **Q4. Across species.** Is the species mean contrast phylogenetically structured, or related to
   habitat or life history (extended larval period)? (predictive model; climate and body size
@@ -112,7 +112,7 @@ Downstream (Downstream models):
   the post-metamorph size range, and where do metamorphs sit relative to it? (GAM; read
   qualitatively, each curve as informed as the species' stage 1 contrast)
 
-Context (descriptive, no models; planned for `08_context_descriptives.Rmd`). Not questions:
+Context (descriptive, no models; `08_context_descriptives.Rmd`). Not questions:
 these show which variables can and cannot be separated, to support the discussion.
 
 - *Across species*: how phylogeny, extended larval period, adult body size, habitat breadth,
@@ -125,6 +125,80 @@ these show which variables can and cannot be separated, to support the discussio
   infection would tune on results.
 
 Seasonal models (`size_bd_season/`) are not part of these questions.
+
+## Manuscript plan
+
+How each question is presented (2026-11-29; decision log). Results are reported in the
+Bayesian language of "How to read the results": in the results text, the estimates whose 95%
+interval excludes 0 (pd >= 0.975), with the full set in supplement tables. Species are compared
+within a tier, not across tiers (a tier D contrast or an SD that is mostly prior does not answer
+the same question as a tier A one).
+
+- **Q1. Mean contrast.** Main text: cascade plots of the stage 1 contrasts (prevalence and load,
+  all species; tier D as open symbols), possibly with the median-effect scatter. Supplement: the
+  contrasts on the phylogeny. Takeaway: higher subadult prevalence and load in many species, the
+  opposite in others, so not a rule across species. Nuance carried with it: tier D contrasts
+  partly compare different sites (12 of 31 species are tier D in both parts); realized vs
+  same-condition contrasts (*R. muscosa* prevalence 1.29 vs 0.30; probably *R. pipiens*). The
+  *A. canorus* tier A sensitivity fit is not reported: *A. canorus* is reported at its tier, like
+  every other species.
+- **Q2. Variation.** Contrast SDs by level (effect plots, supplement) and variance shares (main
+  text, tbd), discussed species by species, within tiers. SD ratio (contrast / intercept SD) and
+  sign consistency included (main text or supplement, tbd). "Informed" vs "mostly prior" labels
+  in the figures come from the power-scaling diagnosis (`02_powerscale_contrast_sd_prior.csv`),
+  not from contraction: contraction fails when the posterior moves above the prior and stays
+  wide (*R. muscosa* load site SD 1.29 [0.44, 2.06], contraction 0.36; site-year 1.66
+  [0.20, 2.52], contraction -0.17, both data-dominated by power-scaling). *R. muscosa*'s
+  between-site variation is discussed with its mix of epizootic and enzootic populations; the
+  Sierra Nevada resilience-trajectory classification is not used here (likely a separate paper).
+- **Q3. Contrast and infection intensity.** Intercept-contrast correlations at every modeled
+  level for all species in a supplement table; the results text names only those whose 95%
+  interval excludes 0: *R. sierrae* event level (load 0.77 [0.66, 0.85], prevalence 0.77
+  [0.56, 0.89]) and site-year prevalence (0.63 [0.06, 0.83]); *R. muscosa* site-level load (0.64
+  [0.07, 0.92]). Contrasting example within tier A: *R. sierrae* vs *R. cascadae* (informed SDs,
+  correlations near 0). Elsewhere the correlations are mostly prior (LKJ(2)). Part of each
+  species' story, not a general pattern.
+- **Q4. Across species.** One table with two sets of columns, phylogeny only and phylogeny +
+  traits: H2 (prevalence, load), the prevalence - load correlation, and in the second set the
+  trait slopes (extended larval period, log habitat breadth, aquatic index). LOO (no gain from the
+  phylogeny once traits are in) and the robustness fits (leave-one-species-out, without the
+  time-segregated species, same-condition contrasts) reported in the text. Supplement: the trait
+  correlation matrix and tree with traits (`08` A1 / A3), which feed the discussion of what
+  "phylogeny" stands for here (larval period, body size, habitat breadth, climate and region go
+  together across these species).
+- **Q5. Environment.** Per species rather than pooled across species (2026-11-29): show how
+  infection and the contrast move with conditions *together with* what they are confounded with
+  (season, life-history timing, sampling), then show for the tier A/A species whether they can
+  be told apart. Main presentation (2026-11-29): the season tracks of `08` B4, a visual of how
+  life stage, season, sampling effort and Bd status line up, raw Bd by stage, no metamorphs.
+  Six species as regional pairs, confounded | separable, so that region, lab and climate are
+  shared within a pair: eastern US *P. crucifer* | *R. clamitans*; Panama *L. warszewitschii* |
+  *S. flotator*; western US *A. canorus* | *R. sierrae*. *R. cascadae* would duplicate
+  *R. sierrae* here (its role is Q2 / Q3); *R. muscosa* and *R. luteiventris* in the text. `09_environment_patterns.Rmd`
+  (exploratory, not for the manuscript) holds:
+  - *pattern map* (all species): sampling design (`08` B1) | infection ~ conditions (unit
+    intercepts) | contrast ~ conditions (co-sampled unit contrasts, only at levels the tier
+    models); within site-year (event cells) and between years within site (year cells, with the
+    year's sampling timing)
+  - *tier A/A species* (*R. sierrae*, *R. cascadae*, *R. muscosa*, *R. clamitans*): event
+    contrasts within site against day of season and a temperature anomaly (relative to site and
+    day of season, from the species' own events). Option A visual (two scatters); option B
+    unique / shared R2 (commonality), plus the event intercept for the overlap with Q3
+  - *concept diagram*: the paths (season, weather, life-history timing, survey design, stage
+    mix, overall Bd) and where each is measured
+  - also at hand: the season and year plots of `03`, `08` B, the flags and the same-condition
+    estimators (`04`). The pooled environment screen (`04`) is no longer the Q5 answer.
+- **Q6. Finer size resolution.** GAM curves (prevalence and load) for selected species, read
+  against the stage contrasts. Nuance: no stage term, so a change at the SVL cutoff can only
+  show as a smooth bend (read with the wiggliness power-scaling, `06_gam_powerscale.csv`); the
+  metamorph baseline is its own intercept, so a jump from metamorphs to the smallest subadults
+  is allowed by construction (its size, not its presence, is the finding); SVL is a proxy for
+  age, and growth is not linear in age; time-segregated species' curves partly reflect when
+  each size class was swabbed.
+- **Supplement, also:** naive cutoff bootstrap; stage levels at a typical site (prevalence %,
+  median load among positives, `03`); sex composition check; sampling SVL by season heatmap;
+  data summary table; fit health and stage 1 prior sensitivity (power-scaling, shrinkage of the
+  large negative contrasts).
 
 ## Definitions
 
@@ -316,8 +390,8 @@ and R3 are kept from round 2, where R1 was the site threshold, now part of the c
 - Tier A: event contrasts against day of year (calendar axis from each species' seasonal
   origin), optionally with life-history windows.
 - Consistency: mean contrast vs m11g (agreed in sign and rough size; kept until m11g is
-  retired from the manuscript inputs); *A. canorus* sensitivity vs main fit; optionally vs the
-  seasonal models (`size_bd_season/`).
+  retired from the manuscript inputs); *A. canorus* sensitivity vs main fit (kept in the code,
+  not reported: Manuscript plan); optionally vs the seasonal models (`size_bd_season/`).
 - Exports for the downstream models: species, population, site-year and event contrasts (fixed + random parts)
   with posterior mean and sd, a thinned draw set, and the identifiers needed to join climate.
 
@@ -723,7 +797,8 @@ species).
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
-| `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): trait correlations and phylogenetic signal across species; stage x season x environment (lag windows) x effort within species | planned |
+| `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
+| `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
 
 Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`.
 
@@ -943,6 +1018,37 @@ Dated one-liners; the reasoning is in the linked sections.
   non-questions (across-species trait correlations; within-species stage x season x environment
   x effort, lag windows not related to Bd), planned as `08`. Earlier log entries keep the old
   numbering.
+- 2026-11-29: context descriptives written as `08` (all 31 included species). Lag windows 1, 7,
+  10, 14, 30, 60, 90, 180, 365 days, computed from the daily CHIRPS / CHIRTS cache (no new
+  download: 366 days of history before each cell's first swab, no window misses a day). Stage
+  separation uses `stage_climate_balance()` (the 01 SMD) for season day, weather windows and event
+  size. Adult body size = median SVL of sampled adults (the README's r = 0.71 had no script).
+  Region = country, USA split at 100 W.
+- 2026-11-29: manuscript plan per question (Manuscript plan). Q1: cascade plots in the main
+  text, contrasts on the phylogeny to the supplement (reverses the 2026-11-27 placement);
+  *A. canorus* tier A sensitivity not reported. Q2: figure labels "informed" / "mostly prior"
+  from the power-scaling diagnosis instead of contraction >= 0.5 (contraction labelled
+  *R. muscosa*'s data-dominated load SDs as mostly prior); SD ratio and sign consistency
+  included; resilience-trajectory classes not used. Q3: supplement table of all correlations,
+  results text names those with 95% intervals excluding 0; comparison *R. sierrae* vs
+  *R. cascadae* (both tier A; *R. pipiens*, tier B / C with prior-shaped correlations, dropped).
+  Q4: one H2 / correlation / slope table, phylogeny-only and phylogeny + traits side by side;
+  LOO and robustness in the text; `08` correlation matrix and tree to the supplement. Q5: to be
+  revisited, per species rather than pooled across species. Supplement additions: cutoff
+  bootstrap, typical-site stage levels, sex composition, SVL by season heatmap.
+- 2026-11-29: Q5 drafted as `09_environment_patterns.Rmd`: per-species pattern map with the
+  confounders side by side, tier A/A breakdown of season vs temperature beyond season, concept
+  diagram. Built from `03`'s unit contrasts and intercepts (no refit). Minimum units for a cell =
+  the tier rule's counts (>= 10 events, >= 5 site-years in groups with >= 2 units). Within-site
+  comparisons in the tier A/A part because few co-sampled events share a site-year
+  (*R. muscosa* load 2 of 24, *R. sierrae* 44 of 134); temperature anomaly from a within-data
+  seasonal curve per species (site offset + smooth of season day), fit on weather only. The pooled
+  environment screen (`04`) is set aside as the Q5 answer.
+- 2026-11-29: Q5 presentation simplified to the `08` B4 season tracks (six species, raw Bd by
+  stage, no metamorphs, month axis); `09` kept as exploratory, not for the manuscript. Species
+  as regional pairs (confounded | separable): *P. crucifer* | *R. clamitans*,
+  *L. warszewitschii* | *S. flotator*, *A. canorus* | *R. sierrae* (replacing *R. pipiens*,
+  *R. muscosa*, *R. cascadae*).
 
 ## Open questions
 
@@ -981,6 +1087,25 @@ Dated one-liners; the reasoning is in the linked sections.
   for the predictive model, which drops development mode).
 - Manuscript methods / results / discussion text still describes m11g (figures and captions
   re-pointed 2026-11-27; text to be revised by the authors once the analysis is final).
-- Context descriptives (`08`, planned): which lag windows exist beyond the 10- and 30-day
-  temperature / precipitation windows in the model data, and where the longer ones would come
-  from. Species set for the within-species piece (all stage 1 species, or the GAM 14).
+- Context descriptives (`08`): written 2026-11-29; A1 / A3 (tree, correlation matrix) go to
+  the supplement (Q4), B1 / B3 candidates for Q5.
+
+Manuscript to-do (from the Manuscript plan, 2026-11-29):
+
+- [ ] Q1: cascade plots to the main text, contrasts on the phylogeny to the supplement
+  (`build_intermediates.Rmd`, captions in `main_text.qmd`)
+- [ ] Q2: replace the contraction-based "informed" label in `03` with the power-scaling
+  diagnosis (`02_powerscale_contrast_sd_prior.csv`); then add the shares / profile, SD by level,
+  SD ratio and sign consistency figures to the manuscript (main vs supplement tbd)
+- [ ] Q3: export the intercept-contrast correlations (all species, all levels) for a supplement
+  table (check whether `contrast_03_b` already carries the `cor_*` columns)
+- [ ] Q4: combined H2 / correlation / slope table (phylogeny only | phylogeny + traits); export
+  `08` A1 / A3 for the supplement
+- [ ] Q5: run `08` B4 (season tracks) and review; decide main text vs supplement, whether an
+  all-species version replaces the supplement's SVL x season and Bd x season heatmaps, and what of
+  `03` (season, years) accompanies it
+- [ ] Q6: *R. sierrae* fit (resubmitted 2026-11-28, 48 h / 16G / 2 threads per chain); fit
+  health and power-scaling; species for the figures; GAM exports (`contrast_07_*`)
+- [ ] Supplement: cutoff bootstrap, typical-site stage levels, sex composition, SVL by season
+  heatmap (check each is wired to the contrast species)
+- [ ] `03` comments still use the old question numbers (e.g. "Q6", "Q2-Q5")
