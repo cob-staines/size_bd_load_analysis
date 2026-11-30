@@ -3,6 +3,14 @@ title: "th_sensitivity_analysis"
 output: html_document
 ---
 
+Model-free check of the Bd load cutoff for the species of the contrast analysis. Adapted
+2026-11-30 from `size_bd_unified/th_sensitivity_analysis.Rmd`, which also compared the unified
+model (m11g) refit at cutoffs 0, 30, 100, 300 and 1000 copies per swab. That model is retired and
+the per-species contrast models were fit at the main cutoff (100) only, so the model-based part
+is dropped here; refitting contrast models at other cutoffs would be a separate decision (ask
+before any refit). What stays is the raw-data (naive) sweep, restricted to the species included
+in `01_contrast_tiers.Rmd`.
+
 ## Setup
 
 ```{r}
@@ -11,158 +19,17 @@ output: html_document
 #| code-fold: true
 #| code-summary: "Show setup code"
 
-librarian::shelf(tidyverse, here, brms, tidybayes, arrow)
+librarian::shelf(tidyverse, here, arrow)
 
-# shared with 03 and 05: species linpreds, subadult - adult contrasts, f_draw_agg summaries
-source(here("size_bd_unified", "contrast_functions.R"))
-
-cutoffs = c("co0", "co30", "co100", "co300", "co1000")
-
-model_dir = here("size_bd_unified", "unified_models")
-cache_dir = here("size_bd_unified", "intermediates", "th_sensitivity_analysis")
-
-```
-
-## Compute contrasts per cutoff
-
-Compare species contrast estimates across Bd load cutoffs (copies per swab). The cutoff
-used in the main analysis (co100) is chosen a priori; the others are a sensitivity analysis.
-Cutoff models are not compared by LOO, since each cutoff changes the response data.
-Contrasts are computed here from each cutoff model with the same code as 03
-(contrast_functions.R). Models are loaded one at a time (~850 MB each); the per-cutoff
-summaries are cached to intermediates/th_sensitivity_analysis/ so the models only need to be
-loaded again when a model file changes.
-
-```{r}
+intermediates_dir = here("size_bd_contrast", "intermediates")
+cache_dir = file.path(intermediates_dir, "th_sensitivity_analysis")
 if (!dir.exists(cache_dir)) dir.create(cache_dir, recursive = TRUE)
 
-# latest m11g fit per cutoff (file names end in _YYYYMMDD_HHMMSS_with_loo.rds)
-model_files = tibble(file = list.files(model_dir, pattern = "^unified_model_results_zln_m11g_co[0-9]+_.*_with_loo\\.rds$")) %>%
-  mutate(cutoff = str_extract(file, "co[0-9]+")) %>%
-  filter(cutoff %in% cutoffs) %>%
-  group_by(cutoff) %>%
-  slice_max(file, n = 1) %>%
-  ungroup()
-
-model_files
-
-missing_cutoffs = setdiff(cutoffs, model_files$cutoff)
-if (length(missing_cutoffs) > 0) {
-  stop("No model file for cutoff(s): ", paste(missing_cutoffs, collapse = ", "))
-}
-
-# contrasts for one cutoff, cached by model file name
-f_cutoff_contrasts = function(co, file) {
-  cache_file = file.path(cache_dir, paste0("combined_agg_", sub("\\.rds$", "", file), ".csv"))
-
-  if (file.exists(cache_file)) {
-    return(read_csv(cache_file, show_col_types = FALSE))
-  }
-
-  model = readRDS(file.path(model_dir, file))
-  stopifnot(model_response(model) == paste0("bd_load_", co, "_density"))
-
-  combined_agg = spp_contrasts(model)$combined_agg
-  rm(model)
-  gc()
-
-  write_csv(combined_agg, cache_file)
-  combined_agg
-}
-
-th_combined = map2_dfr(model_files$cutoff, model_files$file, function(co, file) {
-  f_cutoff_contrasts(co, file) %>%
-    mutate(threshold = co)
-}) %>%
-  mutate(threshold = factor(threshold, levels = cutoffs))
-
-```
-
-## Reshape
-
-Pivot each contrast's median/50%/95% interval columns into a common long format
-so each can be plotted as a boxplot summary (box = 50% CI, whiskers = 95% CI,
-midline = median).
-
-```{r}
-param_prefixes = c("hu_contrast", "mu_contrast")
-
-th_long = map_dfr(param_prefixes, function(p) {
-  th_combined %>%
-    select(taxon_capture, threshold, contrast,
-           lower_95 = paste0(p, "_lower_95"),
-           lower_50 = paste0(p, "_lower_50"),
-           median = paste0(p, "_median"),
-           upper_50 = paste0(p, "_upper_50"),
-           upper_95 = paste0(p, "_upper_95"),
-           net_effect = paste0(p, "_net_effect"),
-           support = paste0(p, "_support")) %>%
-    mutate(parameter = p)
-}) %>%
-  filter(!is.na(median))  # species without an estimable mu contrast
-
-```
-
-## Agreement across cutoffs
-
-Per species and contrast: does the direction (sign of the median) or support class
-change across cutoffs?
-
-```{r}
-th_agreement = th_long %>%
-  group_by(parameter, taxon_capture) %>%
-  summarise(n_cutoffs = n(),
-            sign_agrees = n_distinct(sign(median)) == 1,
-            support_agrees = n_distinct(support) == 1,
-            direction_by_cutoff = paste(if_else(median > 0, "+", "-"), collapse = " "),
-            support_by_cutoff = paste(support, collapse = " / "),
-            net_effect_by_cutoff = paste(round(net_effect, 2), collapse = " / "),
-            .groups = "drop") %>%
-  arrange(parameter, sign_agrees, support_agrees, taxon_capture)
-
-th_agreement
-
-th_agreement %>%
-  group_by(parameter) %>%
-  summarise(n_species = n(),
-            n_sign_agrees = sum(sign_agrees),
-            n_support_agrees = sum(support_agrees),
-            .groups = "drop")
-
-```
-
-## Boxplot comparison by species
-
-```{r}
-#| fig.height: 8
-#| fig.width: 10
-
-plot_th_comparison = function(param) {
-  th_long %>%
-    filter(parameter == param) %>%
-    ggplot(aes(x = threshold, fill = threshold)) +
-    geom_hline(yintercept = 0, color = "#555") +
-    geom_boxplot(aes(ymin = lower_95, lower = lower_50, middle = median,
-                      upper = upper_50, ymax = upper_95),
-                 stat = "identity") +
-    facet_wrap("taxon_capture", scales = "free_y") +
-    labs(title = param, y = param, x = "cutoff") +
-    theme_minimal()
-}
-
-```
-
-```{r}
-#| fig.height: 16
-#| fig.width: 12
-plot_th_comparison("hu_contrast")
-
-```
-
-```{r}
-#| fig.height: 16
-#| fig.width: 12
-plot_th_comparison("mu_contrast")
+# species in the contrast analysis (01 job table: included species)
+contrast_species = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),
+                            show_col_types = FALSE) %>%
+  filter(include) %>%
+  pull(taxon_capture)
 
 ```
 
@@ -170,7 +37,7 @@ plot_th_comparison("mu_contrast")
 
 Model-free check of how the cutoff alone moves the raw summaries. The cutoff is swept over a
 log grid of ITS1 copies per swab from 10 to 1000, centered on the main cutoff (100), with
-co30 and co300 added so the fitted cutoffs appear on the grid. Swabs below the cutoff count as
+co30 and co300 added (the cutoffs of the earlier model-based check). Swabs below the cutoff count as
 negative, as in 00_survey_data.Rmd (`bd_load_coX = 0` if `bd_its_copies < X`). At each cutoff,
 per species x life stage:
 
@@ -188,7 +55,7 @@ Note the sign: prevalence is 1 - hu, so a positive naive prevalence difference c
 to a negative model hu_contrast.
 
 ```{r}
-# same data as the m11g cutoff fits
+# same model data as the contrast fits (brms_data from size_bd_unified/01_model_data.Rmd)
 load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
 naive_data_tag = "2026-11-12"
 
@@ -203,6 +70,7 @@ y_lim_width = 0.5        # shared y-axes cover every species' central y_lim_widt
                          # interval (0.5 = the 50% bands); wider ribbons are clipped, not dropped
 
 naive_data = brms_data %>%
+  filter(taxon_capture %in% contrast_species) %>%
   transmute(taxon_capture = as.character(taxon_capture),
             life_stage_simple = as.character(life_stage_simple),
             copies = bd_its_copies,
@@ -229,7 +97,9 @@ naive_group_boot = function(copies, log_density) {
   })
 }
 
-naive_cache = file.path(cache_dir, paste0("naive_boot_", naive_data_tag, "_B", n_boot, ".rds"))
+# cache name carries the species count: a change in the included species gives a new cache
+naive_cache = file.path(cache_dir, paste0("naive_boot_", naive_data_tag, "_n", length(contrast_species),
+                                          "_B", n_boot, ".rds"))
 
 if (file.exists(naive_cache)) {
   naive_boot = readRDS(naive_cache)
@@ -300,7 +170,7 @@ naive_diff_centered_agg = summarise_naive(naive_diff, "value_centered", "taxon_c
 
 ```
 
-### Life-stage difference at the fitted cutoffs
+### Life-stage difference at cutoffs 30, 100 and 300
 
 Subadult - adult difference at co30, co100 and co300, and whether the sign of the observed
 difference holds over the cutoffs where it is estimable (th_range_estimable). Species with no
@@ -457,7 +327,8 @@ naive_agg_export = bind_rows(
          observed, valid_share, median, lower_95, lower_50, upper_50, upper_95,
          lim_lower, lim_upper, th_ref, y_lim_width, n_boot)
 
-write_parquet(naive_agg_export, paste0(manuscript_data_dir, "unified_th_a_naive_cutoff_agg.parquet"))
-write_csv(naive_diff_table, paste0(manuscript_data_dir, "unified_th_b_naive_diff_table.csv"))
+# replace unified_th_a / unified_th_b of the unified analysis
+write_parquet(naive_agg_export, paste0(manuscript_data_dir, "contrast_th_a_naive_cutoff_agg.parquet"))
+write_csv(naive_diff_table, paste0(manuscript_data_dir, "contrast_th_b_naive_diff_table.csv"))
 
 ```

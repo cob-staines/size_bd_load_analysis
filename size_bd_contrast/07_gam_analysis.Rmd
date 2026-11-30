@@ -188,9 +188,8 @@ p_load
 # Manuscript exports
 
 ```{r}
-#| eval: false
-# manuscript inputs, to replace GAM_03_a / GAM_03_b (build_intermediates.Rmd reads those names;
-# re-point it when these are enabled). off until the fits are reviewed.
+# manuscript inputs (build_intermediates.Rmd reads these since 2026-11-30; they replace
+# GAM_03_a / GAM_03_b of size_bd_gam). written for every loaded fit: run once all fits are in.
 repo_dir = gsub("size_bd_load_analysis", "", here())
 manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
 

@@ -144,11 +144,13 @@ the same question as a tier A one).
   every other species.
 - **Q2. Variation.** Contrast SDs by level (effect plots, supplement) and variance shares (main
   text, tbd), discussed species by species, within tiers. SD ratio (contrast / intercept SD) and
-  sign consistency included (main text or supplement, tbd). "Informed" vs "mostly prior" labels
-  in the figures come from the power-scaling diagnosis (`02_powerscale_contrast_sd_prior.csv`),
-  not from contraction: contraction fails when the posterior moves above the prior and stays
-  wide (*R. muscosa* load site SD 1.29 [0.44, 2.06], contraction 0.36; site-year 1.66
-  [0.20, 2.52], contraction -0.17, both data-dominated by power-scaling). *R. muscosa*'s
+  sign consistency included (main text or supplement, tbd). Figures label each SD
+  data-dominated (power-scaling, `02_powerscale_contrast_sd_prior.csv`) / narrowed,
+  prior-sensitive (contraction >= 0.5) / mostly prior (decision log 2026-11-30). Contraction
+  alone fails when the posterior moves above the prior and stays wide (*R. muscosa* load
+  site-year 1.66 [0.20, 2.52], contraction -0.17, data-dominated by power-scaling; its load site
+  SD 1.29 [0.44, 2.06], contraction 0.36, CJS 0.086, is prior-sensitive and labelled mostly
+  prior, though its interval sits well above the prior median). *R. muscosa*'s
   between-site variation is discussed with its mix of epizootic and enzootic populations; the
   Sierra Nevada resilience-trajectory classification is not used here (likely a separate paper).
 - **Q3. Contrast and infection intensity.** Intercept-contrast correlations at every modeled
@@ -419,8 +421,11 @@ prevalence or load themselves; that is the intercept SD. Three patterns:
 
 The lower bound of a weakly informed SD always sits near 0 (an SD cannot be negative), so "does
 the interval include 0" is not a test. Look at where the upper bound sits and whether the lower
-bound is clearly above 0. "Informed" (fading in plots, contraction >= 0.5) is a reading aid; the
-power-scaling check in `02` ("Prior sensitivity") says whether a posterior follows its prior.
+bound is clearly above 0. The SD label in `03` plots and tables is a reading aid, not a test:
+**data-dominated** = the power-scaling check in `02` ("Prior sensitivity") says the posterior
+does not follow its prior; **narrowed, prior-sensitive** = the data at least halved the prior
+variance (contraction >= 0.5) but the prior still shapes the estimate; **mostly prior** =
+neither.
 By that check (2026-11-27), contrast SDs are mostly prior-shaped in every tier: tiers B / C
 strongly (sensitivity 0.17-0.42), tier A less (mostly 0.03-0.19). Only *R. sierrae* (load event
 and site, prevalence event) and *R. muscosa* (load site-year) are data-dominated (< 0.05). Read
@@ -521,8 +526,9 @@ GAM (06, 07)                      finer age resolution; stage 1 nuisance structu
   some are clearly skewed.
 - *Tier D*: a tier D interval covers the sampled sites only, so its se is inflated with the
   missing between-site part of a species-wide mean: se_inflated^2 = se^2 + tau^2 / n_co_pops,
-  tau = median site-level contrast SD over the informed species of that part, n_co_pops = the
-  species' co-sampled populations (that part's definition). Fixed before fitting.
+  tau = median site-level contrast SD over the species whose site SD is narrowed (contraction
+  >= 0.5) in that part, n_co_pops = the species' co-sampled populations (that part's
+  definition). Fixed before fitting. Sensitivity to tau in `03` (decision log 2026-11-30).
 - *Predictors* (standardized): log habitat breadth, aquatic index, extended larval period
   (binary: age at metamorphosis > 12 months, i.e. overwintering larvae; 8 species: *A. mavortium*,
   *A. canorus*, *R. cascadae*, *R. catesbeiana*, *R. clamitans*, *R. luteiventris*, *R. muscosa*,
@@ -799,6 +805,7 @@ species).
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
 | `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
 | `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
+| `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
 
 Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`.
 
@@ -1049,6 +1056,30 @@ Dated one-liners; the reasoning is in the linked sections.
   as regional pairs (confounded | separable): *P. crucifer* | *R. clamitans*,
   *L. warszewitschii* | *S. flotator*, *A. canorus* | *R. sierrae* (replacing *R. pipiens*,
   *R. muscosa*, *R. cascadae*).
+- 2026-11-30: contrast SD labels in `03` (`sd_label`), three classes replacing the binary
+  "informed" (contraction >= 0.5): **data-dominated** (power-scaling prior CJS < 0.05, from
+  `02_powerscale_contrast_sd_prior.csv`; 4 of 73: *R. sierrae* load event, load site, prevalence
+  event; *R. muscosa* load site-year), **narrowed, prior-sensitive** (CJS >= 0.05, contraction
+  >= 0.5; 37), **mostly prior** (32). The two diagnostics ask different questions (does the
+  posterior follow the prior? did the data narrow it?); most narrowed SDs are small ones where
+  the data rule out large values and the prior's mass near 0 sets the exact size. The tier D
+  tau stays on contraction (`sd_narrowed`): a power-scaling tau would rest on one load site SD
+  (*R. sierrae*, 0.86) and none for prevalence; `05`'s inputs are unchanged. A tau sensitivity
+  table (`03`, "Predictive model responses") gives the tier D se / sd at tau = used (load 0.27,
+  prevalence 0.24), the prior median (0.35) and the prior 95% quantile (1.5, a ceiling):
+  inflation at most 1.09 / 1.15 / 2.65 (*A. canorus* load). Two "mostly prior" SDs sit well above
+  the prior median, wide and prior-sensitive (*R. muscosa* load site 1.29 [0.44, 2.06], CJS 0.086;
+  *R. sierrae* prevalence site-year 1.35 [0.20, 1.96], CJS 0.074): contraction misses SDs pushed
+  above the prior; read them from their intervals. Correction: the Manuscript plan had both
+  *R. muscosa* load SDs as data-dominated; only site-year is.
+- 2026-11-30: manuscript data descriptives moved from `size_bd_unified/03` to `03` ("Data
+  descriptives (manuscript)"), restricted to the contrast species: species and project summaries,
+  sex composition check (modeled sign now from the contrast models' mean contrasts, not m11g;
+  flags unchanged), sample-level model data, pruned tree. Counts identical to the unified export
+  for these species. Cutoff sensitivity moved as `th_sensitivity_analysis.Rmd`, naive sweep only:
+  the contrast models were fit at the main cutoff only, and refitting them at other cutoffs was
+  not done (would need a decision; ask before any refit). The manuscript reads only
+  `contrast_*` exports.
 
 ## Open questions
 
@@ -1092,20 +1123,30 @@ Dated one-liners; the reasoning is in the linked sections.
 
 Manuscript to-do (from the Manuscript plan, 2026-11-29):
 
-- [ ] Q1: cascade plots to the main text, contrasts on the phylogeny to the supplement
-  (`build_intermediates.Rmd`, captions in `main_text.qmd`)
-- [ ] Q2: replace the contraction-based "informed" label in `03` with the power-scaling
-  diagnosis (`02_powerscale_contrast_sd_prior.csv`); then add the shares / profile, SD by level,
-  SD ratio and sign consistency figures to the manuscript (main vs supplement tbd)
-- [ ] Q3: export the intercept-contrast correlations (all species, all levels) for a supplement
-  table (check whether `contrast_03_b` already carries the `cor_*` columns)
+- [x] Q1: cascade plots to the main text, contrasts on the phylogeny to the supplement
+- [x] Q2: replace the contraction-based "informed" label in `03` with the power-scaling
+  diagnosis (2026-11-30: three-class `sd_label`; manuscript SD-by-level figure and caption
+  switched to it)
+- [ ] Q2: add the shares / profile, SD ratio and sign consistency figures to the manuscript
+  (main vs supplement tbd)
+- [x] Q3: supplement table of the intercept-contrast correlations (2026-11-30:
+  `build_intermediates.Rmd` "Intercept-contrast correlations" -> `contrast_correlation_table.csv`,
+  `tbl-cor-intercept-contrast`; from `contrast_03_b`). Two of the four intervals excluding 0 sit
+  at "mostly prior" SDs (*R. muscosa* load site, *R. sierrae* prevalence site-year; decision log
+  2026-11-30)
 - [ ] Q4: combined H2 / correlation / slope table (phylogeny only | phylogeny + traits); export
   `08` A1 / A3 for the supplement
-- [ ] Q5: run `08` B4 (season tracks) and review; decide main text vs supplement, whether an
-  all-species version replaces the supplement's SVL x season and Bd x season heatmaps, and what of
-  `03` (season, years) accompanies it
-- [ ] Q6: *R. sierrae* fit (resubmitted 2026-11-28, 48 h / 16G / 2 threads per chain); fit
-  health and power-scaling; species for the figures; GAM exports (`contrast_07_*`)
-- [ ] Supplement: cutoff bootstrap, typical-site stage levels, sex composition, SVL by season
-  heatmap (check each is wired to the contrast species)
+- [ ] Q5: `08` B4 season tracks to the supplement (2026-11-30); export it to the manuscript;
+  decide whether an all-species version replaces the SVL x season and Bd x season heatmaps
+- [x] Q6: all 14 GAM fits in, `06` / `07` run, `contrast_07_*` exported and read by
+  `build_intermediates.Rmd` (2026-11-30). *R. sierrae* hit max treedepth on every draw
+  (2000; an efficiency warning: R-hat 1.009, min bulk / tail ESS 768 / 1727, 11 divergences,
+  so usable; note it in the methods). Species for the figures still to choose (`show_species` in `07`)
+- [x] Manuscript inputs from `size_bd_unified` moved (2026-11-30): data and project summaries,
+  sex composition check, sample-level model data and the pruned tree now exported by `03`
+  ("Data descriptives (manuscript)": `contrast_03_d` ... `contrast_03_h`), cutoff bootstrap by
+  `th_sensitivity_analysis.Rmd` (`contrast_th_a` / `b`); `build_intermediates.Rmd` re-pointed.
+  Re-run `03` (export chunks only; no refresh needed) and `th_sensitivity_analysis.Rmd`, then
+  the old `unified_*` and `GAM_03_*` files can be removed from the manuscript data folder
+- [ ] Supplement: typical-site stage levels (not yet in the manuscript)
 - [ ] `03` comments still use the old question numbers (e.g. "Q6", "Q2-Q5")

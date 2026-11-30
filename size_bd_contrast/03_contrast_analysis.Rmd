@@ -29,9 +29,17 @@ What each summary means:
   populations). A tier D interval covers the sampled sites only, so it is narrower than a
   species-wide one. Levels a part cannot separate (R2) and sigma structure (R3) are recorded in
   the job table (README "Contrast levels", "Nuisance structure").
-- **contraction**: 1 - posterior variance / prior variance of a contrast sd. Near 1: the data
-  pinned it down. Near 0: the posterior is still the prior (not informed; expected where few
-  units are co-sampled). Used to fade out uninformed levels, not as a test.
+- **contrast sd label** (`sd_label`, a reading aid for plots and tables, not a test), from two
+  diagnostics that ask different questions:
+  - *power-scaling* (prior CJS distance, from `02_powerscale_contrast_sd_prior.csv`): would the
+    posterior move if the prior changed? < 0.05 = no, the data dominate.
+  - *contraction*: 1 - posterior variance / prior variance. Did the data narrow the sd relative
+    to the prior? >= 0.5 = the data at least halved the prior variance.
+  Three labels: **data-dominated** (CJS < 0.05); **narrowed, prior-sensitive** (CJS >= 0.05,
+  contraction >= 0.5: typically the data rule out large sds, but the prior's mass near 0 sets
+  how close to 0 the estimate lands); **mostly prior** (neither; expected where few units are
+  co-sampled). Contraction alone also feeds the tier D tau (`sd_narrowed`, "Predictive model
+  responses").
 - **sign consistency** per level: the probability that a new site (site-year, event) has a
   contrast with the same sign as the mean, = Phi(|mean| / sd), computed per draw. "all levels"
   combines every modeled level: a new event in a new year at a new site. It reads the sd on the
@@ -467,9 +475,24 @@ typical_agg = species_draws %>%
 # ---- contrast sds, contraction, sign consistency, shares, correlations (Q2-Q5) ----
 # exponential(2) prior on each contrast sd: variance 1 / rate^2 = 0.25
 prior_sd_var = 1 / 2^2
-# a level counts as "informed" when the data at least halve the prior variance of its sd.
-# a reading aid for tables and fading in plots, not a test.
-informed_contraction = 0.5
+# contrast sd labels (header "contrast sd label"; decided 2026-11-30). reading aids for tables
+# and plots, not tests:
+#   power-scaling: prior CJS < 0.05 = data-dominated (priorsense's threshold)
+#   contraction >= 0.5 = the data at least halved the prior variance ("narrowed")
+# the two disagree often: 37 of 73 sds are narrowed but prior-sensitive, typically small sds
+# where the data rule out large values and the prior's mass near 0 shapes the exact estimate.
+# contraction also misses sds the data push *above* the prior while leaving them wide (e.g.
+# r. muscosa load site-year, contraction -0.17 but CJS 0.044).
+powerscale_threshold = 0.05
+narrowed_contraction = 0.5
+sd_label_levels = c("data-dominated", "narrowed, prior-sensitive", "mostly prior")
+
+# prior CJS distance per contrast sd, written by 02 ("Prior sensitivity"). variable names are
+# sd_<level>__stage_c (load) / sd_<level>__hu_stage_c (prevalence)
+sd_powerscale = read_csv(file.path(intermediates_dir, "02_powerscale_contrast_sd_prior.csv"),
+                         show_col_types = FALSE) %>%
+  filter(quantity == "contrast sd") %>%
+  transmute(job, part, level = str_match(variable, "^sd_(.*)__")[, 2], prior_cjs = prior)
 
 # ---- intercepts: how much overall infection varies at each level (items 3, 5) ----
 # intercept sd and variance share per level present, every part (tier D included)
@@ -521,8 +544,25 @@ level_summary = level_draws %>%
   left_join(intercept_level_summary %>% select(job, part, level, starts_with("sd_intercept")),
             by = c("job", "part", "level")) %>%
   left_join(sd_ratio_summary, by = c("job", "part", "level")) %>%
-  mutate(informed = contraction >= informed_contraction,
+  left_join(sd_powerscale, by = c("job", "part", "level")) %>%
+  # "all levels" has no sd of its own: label NA here, set from its levels where plotted
+  mutate(sd_narrowed = contraction >= narrowed_contraction,
+         sd_label = case_when(level == "all" ~ NA_character_,
+                              prior_cjs < powerscale_threshold ~ "data-dominated",
+                              sd_narrowed ~ "narrowed, prior-sensitive",
+                              .default = "mostly prior"),
+         sd_label = factor(sd_label, levels = sd_label_levels),
          level = factor(level, levels = names(level_labels)))
+
+# every modeled level should have a power-scaling value; a missing one (02 not re-run after a
+# refit) would silently fall back to contraction
+if (any(is.na(level_summary$prior_cjs[level_summary$level != "all"]))) {
+  warning("contrast sds without a power-scaling value (re-run 02 'Prior sensitivity'): ",
+          paste(unique(level_summary$job[level_summary$level != "all" & is.na(level_summary$prior_cjs)]),
+                collapse = ", "))
+}
+
+count(filter(level_summary, level != "all"), sd_label)
 
 # ---- one row per job x part ----
 species_summary = job_info %>%
@@ -730,15 +770,15 @@ p_sd = ggplot(plot_sd, aes(y = species, color = tier)) +
   annotate("rect", xmin = 0, xmax = contrast_sd_prior$prior_upper_95, ymin = -Inf, ymax = Inf,
            fill = "grey93") +
   geom_vline(xintercept = contrast_sd_prior$prior_median, linetype = "dashed", color = "grey50") +
-  geom_pointrange(aes(x = sd_median, xmin = sd_lower_95, xmax = sd_upper_95, alpha = informed),
+  geom_pointrange(aes(x = sd_median, xmin = sd_lower_95, xmax = sd_upper_95, alpha = sd_label),
                   size = 0.25) +
-  scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.35),
-                     labels = c(`TRUE` = "informed", `FALSE` = "mostly prior"), name = NULL) +
+  scale_alpha_manual(values = setNames(c(1, 0.6, 0.25), sd_label_levels), name = NULL, drop = FALSE) +
   scale_color_manual(values = tier_colors) +
   facet_grid(part ~ level) +
   labs(x = "contrast sd (posterior median, 95% interval)", y = NULL,
-       subtitle = paste0("grey band = prior 95% range; dashed = prior median; informed = contraction >= ",
-                         informed_contraction)) +
+       subtitle = paste0("grey band = prior 95% range; dashed = prior median\n",
+                         "data-dominated = power-scaling prior CJS < ", powerscale_threshold,
+                         "; narrowed = contraction >= ", narrowed_contraction)) +
   theme_classic() +
   theme(axis.text.y = element_text(face = "italic", size = 7), legend.position = "bottom")
 
@@ -754,28 +794,29 @@ p_sd
 # one tile per species x level. two separate encodings:
 #   fill and number = sign consistency (probability a new site / site-year / event keeps the
 #     sign of the mean contrast)
-#   dashed outline + grey italic number = the contrast sd at that level is mostly prior
-#     (contraction < informed_contraction), so the consistency mostly reflects the prior: a large
-#     mean with a prior-sized sd reads as consistent whatever the data say
+#   number style = the contrast sd label at that level (header "contrast sd label"):
+#     bold = data-dominated; plain = narrowed, prior-sensitive; dashed outline + italic =
+#     mostly prior, so the consistency mostly reflects the prior: a large mean with a
+#     prior-sized sd reads as consistent whatever the data say
 # (the fill used to be faded for uninformed levels, which made an uninformed 98% look like an
 # informed 70%; the outline keeps the colour for consistency only.)
-# "all levels" combines the modeled levels; it is marked uninformed when none of them is informed.
+# "all levels" combines the modeled levels; it takes the best label among them.
 # blank = level not modeled in this species' tier; "D" = no contrast sd at any level.
 # built from every main job x part (so tier D parts, which have no levels, still get a row)
-any_informed = level_summary %>%
+best_sd_label = level_summary %>%
   filter(level != "all") %>%
   group_by(job, part) %>%
-  summarise(any_informed = any(informed), .groups = "drop")
+  summarise(best_label = sd_label_levels[min(as.integer(sd_label))], .groups = "drop")
 
 plot_profile = species_summary %>%
   filter(variant == "main") %>%
   select(job, taxon_capture, part, tier) %>%
   crossing(level = factor(names(level_labels), levels = names(level_labels))) %>%
-  left_join(level_summary %>% select(job, part, level, sign_consistency_median, informed),
+  left_join(level_summary %>% select(job, part, level, sign_consistency_median, sd_label),
             by = c("job", "part", "level")) %>%
-  left_join(any_informed, by = c("job", "part")) %>%
-  mutate(informed = if_else(level == "all", any_informed, informed),
-         uninformed = !is.na(sign_consistency_median) & !informed,
+  left_join(best_sd_label, by = c("job", "part")) %>%
+  mutate(sd_label = if_else(level == "all", best_label, as.character(sd_label)),
+         uninformed = !is.na(sign_consistency_median) & sd_label == "mostly prior",
          species = factor(species_label(taxon_capture), levels = rev(species_levels)),
          part = factor(part, levels = c("prevalence", "load")),
          level = factor(level_labels[as.character(level)], levels = level_labels),
@@ -784,7 +825,9 @@ plot_profile = species_summary %>%
                            .default = sprintf("%.0f", 100 * sign_consistency_median)),
          # number and outline colour follow the fill so both stay readable: white on dark tiles
          ink = if_else(coalesce(sign_consistency_median >= 0.85, FALSE), "white", "black"),
-         face = if_else(uninformed, "italic", "plain"))
+         face = case_when(uninformed ~ "italic",
+                          sd_label == "data-dominated" ~ "bold",
+                          .default = "plain"))
 
 p_profile = ggplot(plot_profile, aes(x = level, y = species)) +
   geom_tile(aes(fill = sign_consistency_median), color = "white") +
@@ -797,8 +840,8 @@ p_profile = ggplot(plot_profile, aes(x = level, y = species)) +
   facet_wrap(~ part) +
   labs(x = NULL, y = NULL,
        subtitle = paste0("% of new units keeping the sign of the mean contrast\n",
-                         "dashed outline + italic = contrast sd mostly prior (contraction < ",
-                         informed_contraction, "): the consistency then mostly reflects the prior")) +
+                         "bold = contrast sd data-dominated (power-scaling); plain = narrowed, prior-sensitive;\n",
+                         "dashed outline + italic = mostly prior: the consistency then mostly reflects the prior")) +
   theme_minimal() +
   theme(axis.text.y = element_text(face = "italic"), panel.grid = element_blank())
 
@@ -809,8 +852,8 @@ p_profile
   inner_join(job_info %>% filter(variant == "main"), by = "job") %>%
   filter(level != "all", if_else(part == "prevalence", tier_hu, tier_mu) == "A") %>%
   transmute(species = species_label(taxon_capture), part, level = level_labels[as.character(level)],
-            share = round(share_median, 2), informed) %>%
-  pivot_wider(names_from = level, values_from = c(share, informed)) %>%
+            share = round(share_median, 2), sd_label) %>%
+  pivot_wider(names_from = level, values_from = c(share, sd_label)) %>%
     arrange(part,
             species))
 
@@ -836,14 +879,16 @@ plot_cor = level_summary %>%
   inner_join(job_info %>% filter(variant == "main"), by = "job") %>%
   mutate(species = factor(species_label(taxon_capture), levels = rev(species_levels)),
          part = factor(part, levels = c("prevalence", "load")),
-         level = factor(level_labels[as.character(level)], levels = level_labels),
-         informed = if_else(informed, "contrast sd informed", "contrast sd mostly prior"))
+         level = factor(level_labels[as.character(level)], levels = level_labels))
 
-p_cor = ggplot(plot_cor, aes(x = cor_median, y = species, color = level, shape = informed)) +
+# shapes for the contrast sd label: filled = data-dominated, open = narrowed, cross = mostly prior
+sd_label_shapes = setNames(c(16, 21, 4), sd_label_levels)
+
+p_cor = ggplot(plot_cor, aes(x = cor_median, y = species, color = level, shape = sd_label)) +
   geom_vline(xintercept = 0, color = "grey60") +
   geom_pointrange(aes(xmin = cor_lower_95, xmax = cor_upper_95), size = 0.3,
                   position = position_dodge(width = 0.6), fill = "white") +
-  scale_shape_manual(values = c(`contrast sd informed` = 16, `contrast sd mostly prior` = 21), name = NULL) +
+  scale_shape_manual(values = sd_label_shapes, name = "contrast sd", drop = FALSE) +
   scale_color_brewer(palette = "Dark2", name = "level") +
   coord_cartesian(xlim = c(-1, 1)) +
   facet_wrap(~ part) +
@@ -854,12 +899,15 @@ p_cor = ggplot(plot_cor, aes(x = cor_median, y = species, color = level, shape =
 
 p_cor
 
-# the same as a table, informed levels only
+# the same as a table, every modeled level (Q3 supplement table) with the contrast sd label:
+# where the sd is mostly prior, the correlation mostly reflects its lkj(2) prior too
 (intercept_contrast_correlations = level_summary %>%
-  filter(level != "all", informed) %>%
-  inner_join(job_info %>% select(job, job_label), by = "job") %>%
+  filter(level != "all") %>%
+  inner_join(job_info %>% filter(variant == "main") %>% select(job, job_label), by = "job") %>%
   transmute(job_label, part, level = level_labels[as.character(level)],
-            cor = fmt_ci(cor_median, cor_lower_95, cor_upper_95)) %>%
+            cor = fmt_ci(cor_median, cor_lower_95, cor_upper_95),
+            excludes_0 = cor_lower_95 > 0 | cor_upper_95 < 0,
+            sd_label) %>%
   arrange(part, level, job_label))
 
 ```
@@ -880,16 +928,15 @@ plot_ratio = level_summary %>%
   inner_join(job_info %>% filter(variant == "main"), by = "job") %>%
   mutate(species = factor(species_label(taxon_capture), levels = rev(species_levels)),
          part = factor(part, levels = c("prevalence", "load")),
-         level = factor(level_labels[as.character(level)], levels = level_labels),
-         informed = if_else(informed, "contrast sd informed", "contrast sd mostly prior"))
+         level = factor(level_labels[as.character(level)], levels = level_labels))
 
 p_sd_ratio = if (nrow(plot_ratio) > 0) {
-  ggplot(plot_ratio, aes(x = sd_ratio_median, y = species, color = level, shape = informed)) +
+  ggplot(plot_ratio, aes(x = sd_ratio_median, y = species, color = level, shape = sd_label)) +
     geom_vline(xintercept = 1, color = "grey60") +
     geom_pointrange(aes(xmin = sd_ratio_lower_95, xmax = sd_ratio_upper_95), size = 0.3,
                     position = position_dodge(width = 0.6), fill = "white") +
     scale_x_log10() +
-    scale_shape_manual(values = c(`contrast sd informed` = 16, `contrast sd mostly prior` = 21), name = NULL) +
+    scale_shape_manual(values = sd_label_shapes, name = "contrast sd", drop = FALSE) +
     scale_color_brewer(palette = "Dark2", name = "level") +
     facet_wrap(~ part) +
     labs(x = "contrast sd / intercept sd (median, 95%; log scale)", y = NULL,
@@ -902,14 +949,15 @@ p_sd_ratio
 # where does overall infection vary, and where does the gap vary? variance shares of the
 # intercept and of the contrast over the same levels (species whose contrast varies at >= 2
 # levels: tiers A and B). contrast shares at prior-dominated levels are mostly the prior (about
-# equal shares by construction), marked with lighter bars.
+# equal shares by construction), marked with lighter bars (contrast sd label; intercept bars are
+# always solid).
 plot_shares = level_summary %>%
   filter(level != "all", !is.na(share_intercept_same_levels_median)) %>%
   inner_join(job_info %>% filter(variant == "main"), by = "job") %>%
   group_by(job, part) %>%
   filter(n() >= 2) %>%
   ungroup() %>%
-  transmute(taxon_capture, part, level, informed,
+  transmute(taxon_capture, part, level, sd_label,
             contrast = share_median, intercept = share_intercept_same_levels_median) %>%
   pivot_longer(c(contrast, intercept), names_to = "term", values_to = "share") %>%
   mutate(species = factor(species_label(taxon_capture), levels = rev(species_levels)),
@@ -917,13 +965,16 @@ plot_shares = level_summary %>%
          level = factor(level_labels[as.character(level)], levels = level_labels),
          term = factor(term, levels = c("intercept", "contrast"),
                        labels = c("overall infection (intercept)", "subadult - adult gap (contrast)")),
-         bar_alpha = if_else(term == "subadult - adult gap (contrast)" & !informed, "mostly prior", "informed"))
+         bar_alpha = if_else(term == "subadult - adult gap (contrast)", as.character(sd_label),
+                             "data-dominated"),
+         bar_alpha = factor(bar_alpha, levels = sd_label_levels))
 
 p_share_compare = if (nrow(plot_shares) > 0) {
   ggplot(plot_shares, aes(x = share, y = species, fill = level, alpha = bar_alpha)) +
     geom_col(position = position_stack(reverse = TRUE), width = 0.8) +
     scale_fill_brewer(palette = "Dark2", name = "level") +
-    scale_alpha_manual(values = c(informed = 1, `mostly prior` = 0.4), name = "contrast sd") +
+    scale_alpha_manual(values = setNames(c(1, 0.65, 0.3), sd_label_levels), name = "contrast sd",
+                       drop = FALSE) +
     facet_grid(part ~ term) +
     labs(x = "variance share (median)", y = NULL,
          subtitle = paste0("same levels in both panels; shares of the contrast at prior-dominated levels are mostly the prior\n",
@@ -947,26 +998,32 @@ p_share_compare
 
 # Interpretation summary
 ```{r}
-# one line per species x part: the mean contrast, which levels the data inform, the level where
-# the contrast varies most (among informed levels), and the overall sign consistency
+# one line per species x part: the mean contrast, which levels are data-dominated or narrowed
+# (contrast sd label), the level where the contrast varies most (among levels not mostly prior),
+# and the overall sign consistency
 interpretation = species_summary %>%
   filter(variant == "main") %>%
   left_join(level_summary %>%
               filter(level != "all") %>%
               group_by(job, part) %>%
-              summarise(informed_levels = paste(level_labels[as.character(level[informed])], collapse = ", "),
-                        most_variable_level = if (any(informed)) {
-                          level_labels[as.character(level[informed][which.max(sd_median[informed])])]
-                        } else NA_character_,
+              summarise(data_dominated_levels = paste(level_labels[as.character(level[sd_label == "data-dominated"])],
+                                                      collapse = ", "),
+                        narrowed_levels = paste(level_labels[as.character(level[sd_label == "narrowed, prior-sensitive"])],
+                                                collapse = ", "),
+                        most_variable_level = {
+                          keep = sd_label != "mostly prior"
+                          if (any(keep)) level_labels[as.character(level[keep][which.max(sd_median[keep])])]
+                          else NA_character_
+                        },
                         .groups = "drop"),
             by = c("job", "part")) %>%
   mutate(species = factor(species_label(taxon_capture), levels = species_levels),
-         informed_levels = na_if(informed_levels, "")) %>%
+         across(c(data_dominated_levels, narrowed_levels), ~ na_if(.x, ""))) %>%
   arrange(part, species) %>%
   transmute(species, part, tier, flag, fit_ok,
             contrast = fmt_ci(contrast_median, contrast_lower_95, contrast_upper_95),
             support = contrast_support,
-            informed_levels, most_variable_level,
+            data_dominated_levels, narrowed_levels, most_variable_level,
             sign_consistency_all = round(all_sign_consistency_median, 2),
             consistency = if_else(tier == "D", paste0("not estimable (", d_reason, ")"),
                                   NA_character_))
@@ -1083,11 +1140,11 @@ p_pop_load
 # each co-sampled unit's contrast against its intercept (medians), one panel per species and
 # level with an estimated correlation. an illustration of p_cor only: shrinkage pulls both
 # medians toward their parents, so the cloud's apparent slope is not the estimate; the panel
-# label gives the model's correlation (median, 95%). species x levels with an informed contrast
-# sd only, where the correlation can carry information
+# label gives the model's correlation (median, 95%). species x levels whose contrast sd is not
+# mostly prior (data-dominated or narrowed), where the correlation can carry information
 plot_int_contrast = function(part_name) {
   keep = level_summary %>%
-    filter(level != "all", informed, part == part_name) %>%
+    filter(level != "all", sd_label != "mostly prior", part == part_name) %>%
     transmute(job, level = as.character(level),
               cor_label = paste0("r = ", fmt_ci(cor_median, cor_lower_95, cor_upper_95)))
   d = group_contrasts %>%
@@ -1232,7 +1289,7 @@ p_year_load
 #     sampled when. the within-unit slopes avoid this, using only differences inside a
 #     site-year (season) or a site (years).
 #   - where the event (site-year) contrast sd is mostly prior, units sit near their parent by
-#     construction and no pattern can show: the "informed" column says which levels to read.
+#     construction and no pattern can show: the sd label column says which levels to read.
 #   - exploratory: no thresholds, read the size and sign agreement (pd) of the summaries.
 #
 # the same helpers serve the contrasts here and the intercepts (relative patterns) below.
@@ -1260,10 +1317,10 @@ summarise_unit_draws = function(draws, cols) {
 draw_slope = function(m, x) as.vector(m %*% x) / sum(x^2)
 center_within = function(x, g) x - ave(x, g)
 
-informed_of = function(level_name) {
+sd_label_of = function(level_name) {
   level_summary %>%
     filter(level == level_name) %>%
-    select(job, part, informed)
+    select(job, part, sd_label)
 }
 
 # events with their position in the species' season (season_day, on each species' seasonal
@@ -1396,20 +1453,20 @@ if (nrow(season_summary) > 0) season_summary = season_summary %>%
               summarise(n_events = n(),
                         n_site_years_multi = sum(table(pop_year) >= 2), .groups = "drop"),
             by = c("job", "part")) %>%
-  left_join(informed_of("pop_year_event") %>% rename(event_sd_informed = informed),
+  left_join(sd_label_of("pop_year_event") %>% rename(event_sd_label = sd_label),
             by = c("job", "part"))
 
 if (nrow(season_summary) > 0) season_summary %>%
   transmute(species = species_label(taxon_capture), part, summary, n_events, n_site_years_multi,
-            event_sd_informed,
+            event_sd_label,
             value = fmt_ci(value_median, value_lower_95, value_upper_95),
             pd = round(value_pd, 3), support = value_support) %>%
   arrange(part, species, summary)
 
 season_curves = season_curve_draws(season_units, get_event_contrasts)
 # facets marked when the event contrast sd is mostly prior (curves then flat by design)
-event_sd_note = informed_of("pop_year_event") %>%
-  filter(!informed) %>%
+event_sd_note = sd_label_of("pop_year_event") %>%
+  filter(sd_label == "mostly prior") %>%
   transmute(job, part, note = "\n(event sd mostly prior)")
 plot_season_curves = function(part_name) {
   plot_curves(season_curves, season_units %>% mutate(point_value = contrast_median), part_name,
@@ -1437,12 +1494,12 @@ if (nrow(year_summary) > 0) year_summary = year_summary %>%
               summarise(n_site_years = n(), n_years = n_distinct(year),
                         n_sites_multi = sum(table(population) >= 2), .groups = "drop"),
             by = c("job", "part")) %>%
-  left_join(informed_of("pop_year") %>% rename(site_year_sd_informed = informed),
+  left_join(sd_label_of("pop_year") %>% rename(site_year_sd_label = sd_label),
             by = c("job", "part"))
 
 if (nrow(year_summary) > 0) year_summary %>%
   transmute(species = species_label(taxon_capture), part, summary, n_site_years, n_years,
-            n_sites_multi, site_year_sd_informed,
+            n_sites_multi, site_year_sd_label,
             value = fmt_ci(value_median, value_lower_95, value_upper_95),
             pd = round(value_pd, 3), support = value_support) %>%
   arrange(part, species, summary)
@@ -1667,6 +1724,7 @@ canorus_jobs = jobs_fit %>% filter(taxon_capture == "anaxyrus_canorus") %>% pull
   transmute(variant, part, level = level_labels[as.character(level)],
             sd = fmt_ci(sd_median, sd_lower_95, sd_upper_95),
             contraction = round(contraction, 2),
+            prior_cjs = round(prior_cjs, 3), sd_label,
             sign_consistency = round(sign_consistency_median, 2)) %>%
   arrange(part, level, variant))
 
@@ -1727,15 +1785,21 @@ if (file.exists(season_file)) {
 # tier D se inflation (decided 2026-11-26): a tier D interval covers the sampled sites only, so
 # the missing between-site part of a species-wide mean is added:
 #   se_inflated^2 = sd^2 + tau^2 / n_co_pops
-# tau = median site-level contrast sd over the species whose site sd is informed (that part);
-# n_co_pops = the species' co-sampled populations (that part's definition). other tiers keep sd.
+# tau = median site-level contrast sd over the species whose site sd is narrowed (contraction
+# >= 0.5, `sd_narrowed`; that part); n_co_pops = the species' co-sampled populations (that part's
+# definition). other tiers keep sd.
+# tau stays on contraction, not on the power-scaling figure label (decided 2026-11-30): only one
+# site sd is data-dominated (r. sierrae load, 0.86) and no prevalence one, so a power-scaling
+# tau would rest on one species for load and be undefined for prevalence. the narrowed site sds
+# are prior-sensitive, so tau is partly prior-shaped; the sensitivity table below shows how
+# little the tier D se depends on it.
 species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), show_col_types = FALSE)
 
 (tier_d_tau = level_summary %>%
-  filter(level == "population", informed) %>%
+  filter(level == "population", sd_narrowed) %>%
   semi_join(job_info %>% filter(variant == "main"), by = "job") %>%
   group_by(part) %>%
-  summarise(tau = median(sd_median), n_informed_species = n(), .groups = "drop"))
+  summarise(tau = median(sd_median), n_narrowed_species = n(), .groups = "drop"))
 
 predictive_responses = species_draws %>%
   semi_join(job_info %>% filter(variant == "main"), by = "job") %>%
@@ -1767,6 +1831,37 @@ predictive_responses %>%
   mutate(inflation = round(contrast_se / contrast_sd, 2), across(where(is.double), ~ round(.x, 3))) %>%
   filter(tier == "D" | abs(contrast_skew) > 0.5) %>%
   arrange(part, desc(inflation))
+
+# tau sensitivity (decided 2026-11-30): the tier D se under larger tau values than the one used.
+# reference values fixed from the prior, not from the results:
+#   used         median of the narrowed site sds (above)
+#   prior median the exponential(2) median, ~0.35: what a site sd with no data would say
+#   prior 95%    the exponential(2) 95% quantile, ~1.5: a ceiling, larger than any site sd
+#                estimated here (largest: r. muscosa load 1.29)
+# each column = se / sd (1.00 = no inflation). if the tier D species' se barely moves even at the
+# ceiling, their weight in the predictive model does not hinge on tau; the inputs to 05 use the
+# "used" column only.
+tau_scenarios = tier_d_tau %>%
+  select(part, used = tau) %>%
+  mutate(prior_median = contrast_sd_prior_quantile(0.5),
+         prior_upper_95 = contrast_sd_prior_quantile(0.95)) %>%
+  pivot_longer(-part, names_to = "tau_scenario", values_to = "tau_value")
+
+(tau_sensitivity = predictive_responses %>%
+  filter(tier == "D") %>%
+  inner_join(tau_scenarios, by = "part", relationship = "many-to-many") %>%
+  mutate(se = sqrt(contrast_sd^2 + tau_value^2 / pmax(n_co_pops, 1)),
+         inflation = round(se / contrast_sd, 2),
+         tau_scenario = factor(tau_scenario, levels = c("used", "prior_median", "prior_upper_95"))) %>%
+  select(taxon_capture, part, n_co_pops, contrast_sd, tau_scenario, inflation) %>%
+  arrange(tau_scenario) %>%
+  pivot_wider(names_from = tau_scenario, values_from = inflation, names_prefix = "inflation_") %>%
+  mutate(contrast_sd = round(contrast_sd, 3)) %>%
+  arrange(part, desc(inflation_prior_upper_95)))
+
+# the tau values behind each column
+tau_scenarios %>% mutate(tau_value = round(tau_value, 3)) %>%
+  pivot_wider(names_from = tau_scenario, values_from = tau_value)
 
 # half-eye plot of the mean-contrast draws, per species and part: roughly symmetric, unimodal
 # shapes support summarising each species by its mean and sd
@@ -1840,11 +1935,203 @@ save_plot(p_response_draws, "03_predictive_response_draws.png", 11, 12)
 
 ```
 
+# Data descriptives (manuscript)
+```{r}
+# data summaries for the manuscript's methods tables and supplement, for the species in this
+# analysis (fit_species), from the same model data the fits used (brms_data). moved here from
+# size_bd_unified/03_size_bd_unified_analysis.qmd (2026-11-30), which exported them for all 37
+# species of the unified data (unified_03_a / b / g / l and the tree). observed data only: no
+# model output, except the modeled sign shown next to the sex check.
+desc_data = brms_data %>%
+  filter(taxon_capture %in% fit_species)
+
+# subadult / adult svl cutoff and its reference per species (the shared stage rules of the data
+# preparation; field-label species have no single cutoff: NA)
+source(here("size_bd_unified", "svl_stage_cutoffs.R"))
+size_cutoff = svl_cutoff_species(sort(unique(desc_data$taxon_capture)))
+
+# ---- species data summary (counts) ----
+(desc_species_stats = desc_data %>%
+  group_by(taxon_capture, country) %>%
+  summarise(regions = paste(sort(unique(region)), collapse = ", "),
+            population_n = n_distinct(population),
+            site_n = n_distinct(site),
+            year_first = year(min(date)),
+            year_last = year(max(date)),
+            year_count = n_distinct(year(date)),
+            adult_n = sum(life_stage_simple == "adult"),
+            adult_n_pos = sum(life_stage_simple == "adult" & bd_detected_co100),
+            subadult_n = sum(life_stage_simple == "subadult"),
+            subadult_n_pos = sum(life_stage_simple == "subadult" & bd_detected_co100),
+            .groups = "drop") %>%
+  arrange(country, taxon_capture) %>%
+  left_join(size_cutoff, by = "taxon_capture"))
+
+# one row per species (a species sampled in two countries would need a country-level table)
+stopifnot(!anyDuplicated(desc_species_stats$taxon_capture))
+
+# ---- project (dataset) summary: years and species per dataset ----
+# dataset names as in the manuscript's project table: ribbitr data split by lab / region
+(desc_lab_stats = desc_data %>%
+  mutate(species = str_to_sentence(gsub("_", " ", taxon_capture)),
+         project = case_when(country == "brazil" ~ "becker",
+                             country == "panama" ~ "voyles",
+                             project == "ribbitr" & region == "california" ~ "mlrg",
+                             project == "ribbitr" & region == "pennsylvania" ~ "rz",
+                             .default = project)) %>%
+  distinct(project, species, year) %>%
+  group_by(project) %>%
+  summarise(first_year = min(year),
+            last_year = max(year),
+            species = paste0(sort(unique(species)), collapse = ", "),
+            .groups = "drop") %>%
+  arrange(first_year, last_year))
+
+# ---- sex composition check (supplement) ----
+# post hoc check of whether the sex composition of sampled adults could change the sign of the
+# subadult - adult difference. subadult sex is mostly unknown, so subadults (S) are compared
+# with adult males (M) and adult females (F) from observed data. whatever the adult sex ratio,
+# the adult value lies between M and F, so the sign of S - adult can change with sex ratio only
+# if S lies between M and F, i.e. if (S - M) and (S - F) have opposite signs.
+#   raw: pooled over each species' data
+#   matched: mean of within population-year differences, using only population-years with
+#     subadults, adult males and adult females (removes most confounding of sex with
+#     population and time)
+#   flag: "robust" (S - M and S - F share a sign), "sex-sensitive" (opposite signs), or
+#     "not assessable" (too few adults of known sex / matched population-years)
+# prevalence: detection above the model cutoff; load: mean log load density of positives (the
+# model's mu scale). observed values ignore model structure, so raw signs can differ from the
+# modeled contrast; the modeled sign (main fit, with its support label) is shown for reference.
+stopifnot(all(desc_data$sex %in% c("female", "male", "unknown")))
+
+min_n_sex = 10         # minimum adult males and adult females (raw)
+min_n_matched = 3      # minimum per group within a population-year (matched)
+min_popyr_matched = 3  # minimum matched population-years
+
+# wilson score interval for a proportion (vectorised)
+wilson_bound = function(p, n, side = c(-1, 1), z = qnorm(0.975)) {
+  (p + z^2 / (2 * n) + side * z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / (1 + z^2 / n)
+}
+
+sex_data = desc_data %>%
+  mutate(group = case_when(life_stage_simple == "subadult" ~ "S",
+                           sex == "male" ~ "M",
+                           sex == "female" ~ "F",
+                           .default = "U"),  # adults of unknown sex
+         detected = .data[[response_col]] > 0,
+         log_load = if_else(detected, log(.data[[response_col]]), NA_real_))
+
+f_sex_flag = function(d_m, d_f, assessable) {
+  case_when(!assessable ~ "not assessable",
+            sign(d_m) == sign(d_f) ~ "robust",
+            .default = "sex-sensitive")
+}
+
+sex_raw = bind_rows(
+  sex_data %>%
+    group_by(taxon_capture, group) %>%
+    summarise(n = n(), value = mean(detected),
+              lower = wilson_bound(value, n, -1), upper = wilson_bound(value, n, 1),
+              .groups = "drop") %>%
+    mutate(response = "prevalence"),
+  sex_data %>%
+    filter(detected) %>%
+    group_by(taxon_capture, group) %>%
+    summarise(n = n(), value = mean(log_load),
+              lower = value - 1.96 * sd(log_load) / sqrt(n),
+              upper = value + 1.96 * sd(log_load) / sqrt(n),
+              .groups = "drop") %>%
+    mutate(response = "log_load")) %>%
+  pivot_wider(id_cols = c(taxon_capture, response), names_from = group,
+              values_from = c(n, value, lower, upper))
+
+# observed adult value (all adults, including unknown sex)
+adult_obs = bind_rows(
+  sex_data %>%
+    filter(group != "S") %>%
+    group_by(taxon_capture) %>%
+    summarise(value_A = mean(detected), n_A = n(), .groups = "drop") %>%
+    mutate(response = "prevalence"),
+  sex_data %>%
+    filter(group != "S", detected) %>%
+    group_by(taxon_capture) %>%
+    summarise(value_A = mean(log_load), n_A = n(), .groups = "drop") %>%
+    mutate(response = "log_load"))
+
+# matched: within population-year differences
+sex_matched = bind_rows(
+  sex_data %>%
+    filter(group != "U") %>%
+    group_by(taxon_capture, population, year, group) %>%
+    summarise(n = n(), value = mean(detected), .groups = "drop") %>%
+    mutate(response = "prevalence"),
+  sex_data %>%
+    filter(group != "U", detected) %>%
+    group_by(taxon_capture, population, year, group) %>%
+    summarise(n = n(), value = mean(log_load), .groups = "drop") %>%
+    mutate(response = "log_load")) %>%
+  filter(n >= min_n_matched) %>%
+  pivot_wider(id_cols = c(taxon_capture, response, population, year), names_from = group,
+              values_from = value) %>%
+  filter(!is.na(S), !is.na(M), !is.na(F)) %>%
+  group_by(taxon_capture, response) %>%
+  summarise(matched_n_popyr = n(),
+            matched_S_minus_M = mean(S - M),
+            matched_S_minus_F = mean(S - F),
+            .groups = "drop")
+
+# modeled sign of the mean contrast (main fits). the prevalence part is already on the logit
+# prevalence scale (-hu), so the sign reads directly as subadult - adult prevalence
+sex_modeled = species_summary %>%
+  filter(variant == "main") %>%
+  transmute(taxon_capture,
+            response = if_else(part == "prevalence", "prevalence", "log_load"),
+            modeled_sign = paste0(if_else(contrast_median > 0, "+", "-"), " (", contrast_support, ")"))
+
+(sex_check = sex_raw %>%
+  left_join(adult_obs, by = c("taxon_capture", "response")) %>%
+  left_join(sex_matched, by = c("taxon_capture", "response")) %>%
+  left_join(sex_modeled, by = c("taxon_capture", "response")) %>%
+  # a group absent from a species has no n column entry: 0
+  mutate(across(any_of(c("n_S", "n_M", "n_F", "n_U")), ~ replace_na(.x, 0L)),
+         adult_p_male_known = n_M / (n_M + n_F),
+         raw_sign = if_else(value_S > value_A, "+", "-"),
+         raw_S_minus_M = value_S - value_M,
+         raw_S_minus_F = value_S - value_F,
+         raw_flag = f_sex_flag(raw_S_minus_M, raw_S_minus_F,
+                               n_S > 0 & n_M >= min_n_sex & n_F >= min_n_sex),
+         # secondary: could S fall between M and F within their 95% intervals?
+         raw_flag_ci = case_when(raw_flag == "not assessable" ~ "not assessable",
+                                 value_S > pmin(lower_M, lower_F) & value_S < pmax(upper_M, upper_F) ~ "sex-sensitive",
+                                 .default = "robust"),
+         matched_flag = f_sex_flag(matched_S_minus_M, matched_S_minus_F,
+                                   replace_na(matched_n_popyr, 0L) >= min_popyr_matched),
+         species = species_label(taxon_capture)) %>%
+  select(species, taxon_capture, response,
+         n_S, n_M, n_F, n_U, adult_p_male_known,
+         value_S, value_M, value_F, value_A, lower_M, upper_M, lower_F, upper_F,
+         raw_sign, modeled_sign,
+         raw_S_minus_M, raw_S_minus_F, raw_flag, raw_flag_ci,
+         matched_n_popyr, matched_S_minus_M, matched_S_minus_F, matched_flag) %>%
+  arrange(response, factor(raw_flag, levels = c("sex-sensitive", "robust", "not assessable")), species))
+
+sex_check %>% count(response, raw_flag, matched_flag)
+
+# ---- phylogeny: the unified analysis' tree pruned to this analysis' species ----
+# (the tree used for species order above and by 05)
+desc_tree = ape::keep.tip(ape::read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk")),
+                          intersect(fit_species, phylo_tree$tip.label))
+missing_tips = setdiff(fit_species, desc_tree$tip.label)
+if (length(missing_tips) > 0) warning("species not in the tree: ", paste(missing_tips, collapse = ", "))
+
+```
+
 # Export
 ```{r}
 # for stage 2:
 #   species_summary  one row per job x part: mean contrast (f_draw_agg columns), typical-site
-#                    effect, per-level sd / contraction / sign consistency / share / correlation,
+#                    effect, per-level sd / contraction / sign consistency / share / correlation
+#                    (level_summary also carries prior_cjs, sd_narrowed and sd_label),
 #                    tier, flags, fit_ok (species-level models)
 #                    and each stage's level at a typical site (within-species context)
 #   level_summary    the same per level, long, with the intercept sd, the contrast / intercept
@@ -1887,5 +2174,12 @@ manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01
 write_csv(species_summary, paste0(manuscript_data_dir, "contrast_03_a_species_summary.csv"))
 write_csv(level_summary_out, paste0(manuscript_data_dir, "contrast_03_b_level_summary.csv"))
 write_parquet(group_contrasts, paste0(manuscript_data_dir, "contrast_03_c_group_contrasts.parquet"))
+# data descriptives (replace unified_03_a / b / g / l and jp_tree_pruned.nwk of the unified
+# analysis). l: sample-level model data, raw levels: bd quantities compared within species only
+write_csv(desc_species_stats, paste0(manuscript_data_dir, "contrast_03_d_species_data_stats.csv"))
+write_csv(desc_lab_stats, paste0(manuscript_data_dir, "contrast_03_e_lab_data_stats.csv"))
+write_csv(sex_check, paste0(manuscript_data_dir, "contrast_03_f_sex_composition_check.csv"))
+write_parquet(desc_data, paste0(manuscript_data_dir, "contrast_03_g_model_data.parquet"))
+ape::write.tree(desc_tree, paste0(manuscript_data_dir, "contrast_03_h_phylo_tree.nwk"))
 
 ```
