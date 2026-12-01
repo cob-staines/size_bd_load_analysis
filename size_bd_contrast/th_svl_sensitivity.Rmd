@@ -1,0 +1,404 @@
+---
+title: "th_svl_sensitivity"
+output: html_document
+---
+
+Model-free check of the subadult / adult SVL cutoff for the species of the contrast analysis,
+the companion of `th_sensitivity_analysis.Rmd` (Bd cutoff). Added 2026-11-30.
+
+Why: each species' cutoff is fixed a priori from the literature (lower bound of size at sexual
+maturity, `size_bd_unified/svl_stage_cutoffs.R`), several from a single source or a personal
+communication. The contrast models were fit at that cutoff only; refitting them at other
+cutoffs would be a separate decision (ask before any refit). This sweep asks how much the raw
+subadult - adult difference depends on where the line is drawn.
+
+Design (fixed before looking at results, decision log 2026-11-30):
+
+- grid: 0.80 to 1.20 times each species' cutoff, in steps of 0.05 (relative, since cutoffs
+  span 10.8 to 95 mm). At each step, swabs with svl_mm >= cutoff x factor are adults, the rest
+  subadults
+- species: the included species of `01_contrast_tiers.Rmd` with an SVL cutoff. Species staged
+  from the source dataset's own labels have no cutoff to move and are left out
+  (*A. mavortium*, *N. viridescens*, *R. luteiventris*)
+- Bd detection at the main cutoff (100 ITS1 copies per swab) throughout
+- two comparisons, both from observed data:
+  - pooled: all swabs of the species. Shown only where each class keeps >= 20 swabs (the
+    inclusion rule of the contrast analysis) and, for load, >= 3 positives
+  - matched: differences within population-years, averaged over population-years with >= 3
+    swabs of each class (load: >= 3 positives of each), where >= 3 such population-years exist
+    (the thresholds of the sex check in `03`). Subadults and adults are often swabbed at
+    different times or places (time-segregated flag), so a pooled difference partly reflects
+    when each class was swabbed; the matched difference removes most of that. Agreement of the
+    two is the stronger result
+- metrics: prevalence (difference in proportion), logit prevalence (difference in empirical
+  logit, log((n_pos + 0.5) / (n - n_pos + 0.5)): the log odds ratio, finite at 0% and 100%),
+  and load (difference in mean log(copies / SVL) among positives, the scale of the model's mu;
+  a mean rather than the Bd sweep's median, so the matched version can be summed per
+  population-year)
+- uncertainty: nonparametric bootstrap, resampling individuals within species x stage at the
+  literature cutoff (so each replicate keeps the observed class sizes at factor 1), then
+  reclassifying the replicate at every factor. The same replicate gives every factor, so the
+  change from factor 1 is paired. Individuals are resampled, not population-years, so the
+  intervals ignore clustering and are narrower than a model's would be
+
+What moving the cutoff does: it moves the swabs near the line from one class to the other. If
+infection changes smoothly with size, both class means shift and the sign of the difference
+holds; a sign that flips within the grid marks a species whose contrast depends on where the
+line is drawn. For the GAM species (`06` / `07`), the SVL curves show the same relationship on
+a continuous scale, and the two should agree.
+
+## Setup
+
+```{r}
+#| output: false
+librarian::shelf(tidyverse, here, arrow)
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+cache_dir = file.path(intermediates_dir, "th_svl_sensitivity")
+if (!dir.exists(cache_dir)) dir.create(cache_dir, recursive = TRUE)
+
+# species in the contrast analysis (01 job table: included species)
+contrast_species = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),
+                            show_col_types = FALSE) %>%
+  filter(include) %>%
+  pull(taxon_capture)
+
+# literature cutoffs (the shared stage rules; NA for species staged from field labels)
+source(here("size_bd_unified", "svl_stage_cutoffs.R"))
+svl_cutoffs = svl_cutoff_species(contrast_species)
+
+# modeled mean contrast (main fits) for the summary table. the prevalence part is already on
+# the logit prevalence scale (-hu), so its sign reads directly as subadult - adult
+modeled_contrast = read_csv(file.path(intermediates_dir, "03_contrast_species_summary.csv"),
+                            show_col_types = FALSE) %>%
+  filter(variant == "main") %>%
+  transmute(taxon_capture,
+            metric = if_else(part == "prevalence", "prevalence_logit", "load"),
+            modeled = paste0(if_else(contrast_median > 0, "+", "-"), " (", contrast_support, ")"))
+```
+
+## Data and settings
+
+```{r}
+# same model data as the contrast fits (brms_data from size_bd_unified/01_model_data.Rmd)
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+svl_data_tag = "2026-11-12"
+
+# grid in percent, so the reference (100) is matched exactly
+grid_pct = seq(80, 120, by = 5)
+svl_grid = grid_pct / 100
+
+n_boot = 500
+min_n_stage = 20         # pooled: fewest swabs per class (inclusion rule of the contrast analysis)
+min_pos = 3              # pooled load: fewest positives per class
+min_n_py = 3             # matched: fewest swabs per class in a population-year
+min_pos_py = 3           # matched load: fewest positives per class in a population-year
+min_py = 3               # matched: fewest qualifying population-years
+min_valid_share = 0.9    # report an interval only if this share of replicates is estimable
+
+svl_species = svl_cutoffs %>%
+  filter(!is.na(svl_mm_cutoff)) %>%
+  pull(taxon_capture)
+
+svl_data = brms_data %>%
+  filter(taxon_capture %in% svl_species) %>%
+  left_join(select(svl_cutoffs, taxon_capture, svl_mm_cutoff), by = "taxon_capture") %>%
+  transmute(taxon_capture = as.character(taxon_capture),
+            stage_ref = as.character(life_stage_simple),
+            svl_mm,
+            svl_mm_cutoff,
+            detected = bd_detected_co100,
+            log_density = if_else(bd_detected_co100, log(bd_its_copies / svl_mm), NA_real_),
+            # population-year as in contrast_data_functions.R (population x calendar year)
+            pop_year = paste(population, year, sep = "_"))
+
+# the reference classes must be the literature cutoff's (a mismatch would mean the stage rule
+# changed since the model data were built)
+stopifnot(!anyNA(svl_data$svl_mm),
+          all((svl_data$svl_mm >= svl_data$svl_mm_cutoff) == (svl_data$stage_ref == "adult")))
+
+# how many swabs the grid can move: share of a species' swabs with svl in [0.8, 1.2) x cutoff
+(svl_reclassified = svl_data %>%
+  group_by(taxon_capture) %>%
+  summarise(svl_mm_cutoff = first(svl_mm_cutoff),
+            n = n(),
+            n_in_range = sum(svl_mm >= min(svl_grid) * svl_mm_cutoff &
+                               svl_mm < max(svl_grid) * svl_mm_cutoff),
+            share_in_range = n_in_range / n,
+            .groups = "drop"))
+```
+
+## Sweep
+
+```{r}
+elogit = function(k, n) qlogis((k + 0.5) / (n + 1))
+
+# sum of x per population-year code (1..K), 0 where a code has none
+group_sum = function(x, g, K) {
+  out = numeric(K)
+  if (length(x) > 0) {
+    s = rowsum(x, g)
+    out[as.integer(rownames(s))] = s[, 1]
+  }
+  out
+}
+
+# all summaries at every grid factor, for one species and one (re)sample.
+#   svl, detected, log_density: per swab; py: population-year code 1..K
+svl_summaries = function(svl, detected, log_density, py, cutoff) {
+  K = max(py)
+  map_dfr(svl_grid, function(f) {
+    adult = svl >= cutoff * f
+    sub = !adult
+    pos_a = adult & detected
+    pos_s = sub & detected
+
+    # pooled
+    n_a = sum(adult); n_s = sum(sub)
+    k_a = sum(pos_a); k_s = sum(pos_s)
+    ok_n = n_a >= min_n_stage & n_s >= min_n_stage
+    ok_pos = ok_n & k_a >= min_pos & k_s >= min_pos
+    load_a = if (ok_pos) mean(log_density[pos_a]) else NA_real_
+    load_s = if (ok_pos) mean(log_density[pos_s]) else NA_real_
+
+    # matched: per population-year counts and positive load sums
+    nA = tabulate(py[adult], K); nS = tabulate(py[sub], K)
+    kA = tabulate(py[pos_a], K); kS = tabulate(py[pos_s], K)
+    q_prev = nA >= min_n_py & nS >= min_n_py
+    q_load = kA >= min_pos_py & kS >= min_pos_py
+    ok_mp = sum(q_prev) >= min_py
+    ok_ml = sum(q_load) >= min_py
+    lA = group_sum(log_density[pos_a], py[pos_a], K)
+    lS = group_sum(log_density[pos_s], py[pos_s], K)
+
+    tibble(
+      factor = f,
+      n_adult = n_a, n_subadult = n_s,
+      n_py_prevalence = sum(q_prev), n_py_load = sum(q_load),
+      # by stage (pooled)
+      adult_prevalence = if (ok_n) k_a / n_a else NA_real_,
+      subadult_prevalence = if (ok_n) k_s / n_s else NA_real_,
+      adult_prevalence_logit = if (ok_n) elogit(k_a, n_a) else NA_real_,
+      subadult_prevalence_logit = if (ok_n) elogit(k_s, n_s) else NA_real_,
+      adult_load = load_a,
+      subadult_load = load_s,
+      # subadult - adult, pooled
+      pooled_prevalence = if (ok_n) k_s / n_s - k_a / n_a else NA_real_,
+      pooled_prevalence_logit = if (ok_n) elogit(k_s, n_s) - elogit(k_a, n_a) else NA_real_,
+      pooled_load = load_s - load_a,
+      # subadult - adult, matched within population-years
+      matched_prevalence = if (ok_mp) mean((kS / nS - kA / nA)[q_prev]) else NA_real_,
+      matched_prevalence_logit = if (ok_mp) mean((elogit(kS, nS) - elogit(kA, nA))[q_prev]) else NA_real_,
+      matched_load = if (ok_ml) mean((lS / kS - lA / kA)[q_load]) else NA_real_)
+  })
+}
+
+# replicate 0 is the observed data, 1..n_boot resample individuals within the reference classes
+svl_species_boot = function(df) {
+  py = as.integer(factor(df$pop_year))
+  idx_a = which(df$stage_ref == "adult")
+  idx_s = which(df$stage_ref == "subadult")
+  map_dfr(0:n_boot, function(b) {
+    idx = if (b == 0) seq_len(nrow(df)) else
+      c(idx_a[sample.int(length(idx_a), replace = TRUE)],
+        idx_s[sample.int(length(idx_s), replace = TRUE)])
+    svl_summaries(df$svl_mm[idx], df$detected[idx], df$log_density[idx], py[idx],
+                  df$svl_mm_cutoff[1]) %>%
+      mutate(boot = b)
+  })
+}
+
+# cache name carries the species count and grid: a change in either gives a new cache
+svl_cache = file.path(cache_dir, paste0("svl_boot_", svl_data_tag, "_n", length(svl_species),
+                                        "_g", min(grid_pct), "-", max(grid_pct), "-", diff(grid_pct)[1],
+                                        "_B", n_boot, ".rds"))
+
+if (file.exists(svl_cache)) {
+  svl_boot = readRDS(svl_cache)
+} else {
+  set.seed(2026)
+  svl_boot = svl_data %>%
+    group_by(taxon_capture) %>%
+    group_modify(~ svl_species_boot(.x)) %>%
+    ungroup()
+  saveRDS(svl_boot, svl_cache)
+}
+```
+
+### Reshape and summarise
+
+```{r}
+# long: one row per species x replicate x factor x quantity. comparison: "adult" / "subadult"
+# (stage values), "pooled" / "matched" (subadult - adult differences)
+svl_long = svl_boot %>%
+  select(-starts_with("n_")) %>%
+  pivot_longer(-c(taxon_capture, boot, factor), names_to = "quantity", values_to = "value") %>%
+  separate_wider_regex(quantity, c(comparison = "^[a-z]+", "_", metric = ".*$")) %>%
+  group_by(taxon_capture, comparison, metric, boot) %>%
+  # change from the literature cutoff, paired within replicate
+  mutate(value_centered = value - value[factor == 1]) %>%
+  ungroup()
+
+# observed value (replicate 0) and bootstrap median / 50% / 95% intervals; intervals NA where
+# too few replicates are estimable (a class drops below its minimum near the grid ends)
+summarise_svl = function(df, value_col) {
+  df %>%
+    group_by(taxon_capture, comparison, metric, factor) %>%
+    summarise(observed = .data[[value_col]][boot == 0],
+              valid_share = mean(!is.na(.data[[value_col]][boot > 0])),
+              median = median(.data[[value_col]][boot > 0], na.rm = TRUE),
+              lower_95 = quantile(.data[[value_col]][boot > 0], 0.025, na.rm = TRUE),
+              lower_50 = quantile(.data[[value_col]][boot > 0], 0.25, na.rm = TRUE),
+              upper_50 = quantile(.data[[value_col]][boot > 0], 0.75, na.rm = TRUE),
+              upper_95 = quantile(.data[[value_col]][boot > 0], 0.975, na.rm = TRUE),
+              .groups = "drop") %>%
+    mutate(across(c(median, lower_95, lower_50, upper_50, upper_95),
+                  ~ if_else(valid_share >= min_valid_share, .x, NA_real_)))
+}
+
+svl_agg = summarise_svl(svl_long, "value")
+svl_centered_agg = summarise_svl(svl_long, "value_centered")
+
+# class sizes and qualifying population-years at each factor (observed data)
+svl_counts = svl_boot %>%
+  filter(boot == 0) %>%
+  select(taxon_capture, factor, starts_with("n_"))
+```
+
+### Subadult - adult difference at 0.8, 1.0 and 1.2 x cutoff
+
+Observed difference [95% bootstrap interval] at the grid ends and the literature cutoff, and
+whether the sign of the observed difference holds over every factor where it is estimable
+(`sign_agrees_grid`, with the estimable range). `modeled` is the sign and support of the
+species' mean contrast from the contrast models (main fits), for comparison. Prevalence on the
+logit scale (log odds ratio) and load on log(copies / SVL).
+
+```{r}
+diff_agg = svl_agg %>%
+  filter(comparison %in% c("pooled", "matched"), metric %in% c("prevalence_logit", "load"))
+
+(svl_diff_table = diff_agg %>%
+  filter(!is.na(observed)) %>%
+  group_by(metric, taxon_capture, comparison) %>%
+  summarise(sign_agrees_grid = n_distinct(sign(observed)) == 1,
+            factor_range_estimable = paste(sprintf("%.2f", range(factor)), collapse = "-"),
+            .groups = "drop") %>%
+  left_join(diff_agg %>%
+              filter(factor %in% c(0.8, 1, 1.2)) %>%
+              mutate(est = case_when(is.na(observed) ~ NA_character_,
+                                     is.na(lower_95) ~ sprintf("%.2f", observed),
+                                     .default = sprintf("%.2f [%.2f, %.2f]", observed, lower_95, upper_95)),
+                     factor = paste0("x", sprintf("%.1f", factor))) %>%
+              select(metric, taxon_capture, comparison, factor, est) %>%
+              pivot_wider(names_from = factor, values_from = est),
+            by = c("metric", "taxon_capture", "comparison")) %>%
+  left_join(modeled_contrast, by = c("taxon_capture", "metric")) %>%
+  left_join(select(svl_reclassified, taxon_capture, share_in_range), by = "taxon_capture") %>%
+  mutate(comparison = factor(comparison, levels = c("pooled", "matched"))) %>%
+  arrange(metric, taxon_capture, comparison))
+
+# sign stability by metric and comparison
+svl_diff_table %>%
+  group_by(metric, comparison) %>%
+  summarise(n_species_estimable = n(),
+            n_sign_agrees_grid = sum(sign_agrees_grid),
+            .groups = "drop")
+
+# species whose pooled and matched signs disagree at the literature cutoff (the pooled sign
+# then partly reflects when each class was swabbed)
+svl_agg %>%
+  filter(factor == 1, comparison %in% c("pooled", "matched"),
+         metric %in% c("prevalence_logit", "load")) %>%
+  select(taxon_capture, metric, comparison, observed) %>%
+  pivot_wider(names_from = comparison, values_from = observed) %>%
+  filter(!is.na(pooled), !is.na(matched), sign(pooled) != sign(matched))
+```
+
+### Plots
+
+Lines are the bootstrap median, ribbons the 50% and 95% intervals; the dashed line marks the
+literature cutoff (factor 1). Free y-axes: species differ in level, and the plots are about each
+curve's shape and sign.
+
+```{r}
+svl_metric_labels = c(prevalence = "prevalence",
+                      prevalence_logit = "logit prevalence",
+                      load = "mean log(copies / SVL) | positive")
+
+svl_x_scale = scale_x_continuous(breaks = c(0.8, 0.9, 1, 1.1, 1.2))
+
+# comparisons: c("pooled", "matched") (differences) or c("adult", "subadult") (stage values)
+plot_svl = function(agg, metric_name, comparisons, y_lab, zero_line = FALSE) {
+  d = agg %>%
+    filter(metric == metric_name, comparison %in% comparisons) %>%
+    group_by(taxon_capture) %>%
+    filter(any(!is.na(median))) %>%
+    ungroup() %>%
+    mutate(comparison = factor(comparison, levels = comparisons))
+
+  ggplot(d, aes(x = factor, y = median, color = comparison, fill = comparison)) +
+    (if (zero_line) geom_hline(yintercept = 0, color = "#555")) +
+    geom_vline(xintercept = 1, linetype = "dashed", color = "#888") +
+    geom_ribbon(aes(ymin = lower_95, ymax = upper_95), alpha = 0.15, color = NA) +
+    geom_ribbon(aes(ymin = lower_50, ymax = upper_50), alpha = 0.3, color = NA) +
+    geom_line() +
+    svl_x_scale +
+    facet_wrap("taxon_capture", scales = "free_y", ncol = 6) +
+    labs(x = "SVL cutoff (x literature value)", y = y_lab, color = NULL, fill = NULL) +
+    theme_minimal() +
+    theme(legend.position = "top")
+}
+```
+
+#### Subadult - adult difference
+
+```{r}
+#| fig.height: 16
+#| fig.width: 14
+for (m in names(svl_metric_labels)) {
+  print(plot_svl(svl_agg, m, c("pooled", "matched"),
+                 paste("subadult - adult", svl_metric_labels[[m]]), zero_line = TRUE) +
+          labs(title = paste("Subadult - adult", svl_metric_labels[[m]], "by SVL cutoff")))
+
+  print(plot_svl(svl_centered_agg, m, c("pooled", "matched"),
+                 paste("change in subadult - adult", svl_metric_labels[[m]], "from x1"),
+                 zero_line = TRUE) +
+          labs(title = paste("Subadult - adult", svl_metric_labels[[m]],
+                             "by SVL cutoff: change from the literature cutoff")))
+}
+```
+
+#### By life stage (pooled)
+
+```{r}
+#| fig.height: 16
+#| fig.width: 14
+for (m in names(svl_metric_labels)) {
+  print(plot_svl(svl_agg, m, c("adult", "subadult"), svl_metric_labels[[m]]) +
+          labs(title = paste(str_to_sentence(svl_metric_labels[[m]]), "by life stage and SVL cutoff")))
+}
+```
+
+### Export to manuscript
+
+Everything needed to redraw the plots, in one long table: one row per species x comparison x
+metric x factor, with `scale` "absolute" or "centered" (change from factor 1), and the class
+sizes and qualifying population-years at each factor (observed data). Plus the summary table.
+
+```{r}
+repo_dir = gsub("size_bd_load_analysis", "", here())
+manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
+
+svl_agg_export = bind_rows(
+  svl_agg %>% mutate(scale = "absolute"),
+  svl_centered_agg %>% mutate(scale = "centered")) %>%
+  left_join(svl_counts, by = c("taxon_capture", "factor")) %>%
+  left_join(select(svl_cutoffs, taxon_capture, svl_mm_cutoff), by = "taxon_capture") %>%
+  mutate(n_boot = n_boot) %>%
+  select(comparison, scale, metric, taxon_capture, svl_mm_cutoff, factor,
+         observed, valid_share, median, lower_95, lower_50, upper_50, upper_95,
+         n_adult, n_subadult, n_py_prevalence, n_py_load, n_boot)
+
+write_parquet(svl_agg_export, paste0(manuscript_data_dir, "contrast_ths_a_svl_cutoff_agg.parquet"))
+write_csv(svl_diff_table, paste0(manuscript_data_dir, "contrast_ths_b_svl_cutoff_table.csv"))
+```

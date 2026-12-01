@@ -806,6 +806,7 @@ species).
 | `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
 | `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
 | `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
+| `th_svl_sensitivity.Rmd` | SVL cutoff sensitivity, model-free (supplement): subadult - adult difference in raw prevalence (proportion and logit) and mean positive log load as the stage cutoff moves over 0.8-1.2 x the literature value, pooled and matched within population-years, bootstrap intervals; 28 contrast species (field-label species have no cutoff); writes `contrast_ths_a_svl_cutoff_agg.parquet`, `contrast_ths_b_svl_cutoff_table.csv` to the manuscript | written 2026-11-30, to run |
 
 Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`.
 
@@ -1080,6 +1081,24 @@ Dated one-liners; the reasoning is in the linked sections.
   the contrast models were fit at the main cutoff only, and refitting them at other cutoffs was
   not done (would need a decision; ask before any refit). The manuscript reads only
   `contrast_*` exports.
+- 2026-11-30: population-year kept as calendar year (checked for the Panama and Brazil species,
+  10 species, 3982 swabs). Brazil: swabs September - November only. Panama: the gap between a
+  population's last swab of one year and its first of the next is >= 102 days (median 366); no
+  bout (dates within 60 days) spans the new year. A season-based year (from the species'
+  `origin_doy`) would move only mid-January 2016 surveys (104 swabs, 7 species; mostly
+  rio_marta and miguel_de_la_borda), which sit about 170-205 days from the nearest survey on
+  either side, so neither year fits them better. Effect: *S. flotator* 58 -> 59 population-years,
+  *C. panamansis* co-sampled load population-years 9 -> 10; no tier changes. Events never cross
+  the new year (see `contrast_data_functions.R`).
+- 2026-11-30: SVL cutoff sensitivity added (`th_svl_sensitivity.Rmd`), naive like the Bd cutoff
+  sweep: no refits. Design fixed before any results: cutoff at 0.80-1.20 x each species'
+  literature value in steps of 0.05 (relative, since cutoffs span 10.8-95 mm; 0.8-1.2 as a
+  typical spread of literature maturity sizes); a class needs >= 20 swabs (inclusion rule; load
+  also >= 3 positives); matched version within population-years with >= 3 swabs (positives) of
+  each class and >= 3 such population-years (the sex check's thresholds); load as the mean
+  positive log(copies / SVL) (mean, so it sums per population-year); bootstrap of individuals
+  within species x literature-cutoff class, 500 replicates. The three field-label species
+  (*A. mavortium*, *N. viridescens*, *R. luteiventris*) have no cutoff and are left out.
 
 ## Open questions
 
@@ -1149,4 +1168,7 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   Re-run `03` (export chunks only; no refresh needed) and `th_sensitivity_analysis.Rmd`, then
   the old `unified_*` and `GAM_03_*` files can be removed from the manuscript data folder
 - [ ] Supplement: typical-site stage levels (not yet in the manuscript)
+- [ ] Supplement: SVL cutoff sensitivity (`th_svl_sensitivity.Rmd`, 2026-11-30): run it, then
+  add its figures / table to `build_intermediates.Rmd` and the supplement, next to the Bd
+  cutoff check
 - [ ] `03` comments still use the old question numbers (e.g. "Q6", "Q2-Q5")
