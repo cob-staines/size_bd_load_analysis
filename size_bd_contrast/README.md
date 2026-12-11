@@ -52,6 +52,20 @@ priors:
   cor: lkj(2)
   sigma_intercept: normal(0, 1)
   sigma_sd: exponential(1)   # only where sigma varies by population (R3)
+rope:  # practical relevance of species mean contrasts; README "Definitions" (decided 2026-12-11)
+  load:        # on the mean contrast (ln fold difference in load density among positives)
+    anchor: "swab-to-swab replicate sd 0.45 log10 (flat above 100 ITS1 copies per swab)"
+    half_width_ln: 0.518          # 0.5 x 0.45 log10 x ln(10); fold 0.60-1.68
+    sensitivity_half_width_ln: [0.259, 1.036]   # 0.25 x and 1.0 x the replicate sd
+  prevalence:  # on the detection difference at a typical site, year and event, per draw
+    half_width_pp: 5
+    sensitivity_half_width_pp: [2.5, 10]
+  labels:  # from P(below -r), P(inside), P(above r); mutually exclusive
+    strong: "P(beyond r on one side) > 0.975 (95% interval entirely beyond r)"
+    weak: "0.75 < P(beyond r on one side) <= 0.975 (50% interval beyond r)"
+    negligible: "P(below -r) < 0.025 and P(above r) < 0.025 (95% interval inside the rope)"
+    unresolved: "otherwise"
+  scope: "species mean contrasts only; correlations and slopes keep pd / support, sds keep sd_label"
 ---
 
 # size_bd_contrast
@@ -86,7 +100,7 @@ resilience (e.g. *R. muscosa* vs *R. sierrae*; *A. canorus* vs *A. americanus* /
 
 Stage 1 (per species, separately for prevalence and load):
 
-- **Q1. Mean contrast.** Is infection higher in subadults than adults?
+- **Q1. Mean contrast.** Is infection intensity higher in subadults than adults?
 - **Q2. Variation.** How does the contrast vary across levels: between sites, between years
   within a site, between events within a site-year? One contrast SD per level, read against its
   prior (an SD that looks like the prior is "not informed at this level", not "consistent"),
@@ -129,8 +143,10 @@ Seasonal models (`size_bd_season/`) are not part of these questions.
 ## Manuscript plan
 
 How each question is presented (2026-11-29; decision log). Results are reported in the
-Bayesian language of "How to read the results": in the results text, the estimates whose 95%
-interval excludes 0 (pd >= 0.975), with the full set in supplement tables. Species are compared
+Bayesian language of "How to read the results": in the results text, species mean contrasts by
+their ROPE label (strong / weak support for a meaningful difference, or negligible; 2026-12-11),
+and correlations and slopes whose 95% interval excludes 0 (pd >= 0.975), with the full set in
+supplement tables. Species are compared
 within a tier, not across tiers (a tier D contrast or an SD that is mostly prior does not answer
 the same question as a tier A one).
 
@@ -268,6 +284,42 @@ the same question as a tier A one).
     conditions (*P. crucifer* 2.8, *R. sylvatica* 1.9, *L. blairi* 1.6, *R. pipiens* 1.5,
     *H. versicolor* 1.4, *A. americanus* 1.4). Reading: How to read the results ("As-sampled
     contrasts").
+- **Practical relevance (ROPE)** (2026-12-11): a region of practical equivalence around 0 for
+  each species mean contrast, so the results can say a difference is meaningful, negligible, or
+  not resolved, rather than only whether its sign is known (pd). Fixed before any labels were
+  computed.
+  - *Load*: +/- 0.52 on the mean contrast (ln fold difference among positives), i.e. fold
+    difference 0.60-1.68. Anchored to measurement noise: swab-to-swab replicate SD of 0.45 log10
+    (roughly flat above 100 ITS1 copies per swab, the analysis cutoff; about half of it from
+    extraction and qPCR, extract replicate SD 0.29 log10) [source]. The half-width is
+    0.5 x that SD (0.225 log10 x ln 10). Reading: the typical subadult and adult differ by less
+    than half the noise between two swabs of the same frog. The replicate SD is noise in one
+    swab, not in a mean, so it sets the scale; the fraction 0.5 is a judgement.
+  - *Prevalence*: +/- 5 percentage points in detection probability at a typical site, year and
+    event (random effects at 0), computed per draw from `typical_effect` in `03`. On the
+    percentage-point scale so that "negligible" does not shift with baseline prevalence, as a
+    fixed log odds ratio would (+/- 0.18 log OR is +/- 4.5 pp at 50% prevalence, +/- 0.9 pp at
+    5%). The pp difference depends on the typical-site prevalence, which differs between labs:
+    read within species, like the contrast itself.
+  - *Labels*, from the share of draws below -r, inside, and above r (mutually exclusive):
+    **strong support** for a meaningful difference (subadults higher / adults higher) when the
+    95% interval lies entirely beyond r on one side (P > 0.975); **weak support** when the 50%
+    interval does (0.75 < P <= 0.975); **negligible** when the 95% interval lies inside the ROPE
+    (both tail shares < 0.025); **unresolved** otherwise. The strong / weak cutoffs are those of
+    the 0-based support labels, moved from 0 to the ROPE edges.
+  - *Sensitivity*: labels also at 0.25 x and 1.0 x the replicate SD for load (+/- 0.26 ln,
+    fold 0.77-1.30; +/- 1.04 ln, fold 0.35-2.8) and at +/- 2.5 and +/- 10 pp for prevalence.
+  - *Scope*: species mean contrasts only. pd and the 0-based support labels are still reported
+    (a ROPE-free measure of direction). Correlations and slopes keep the 0-based labels; contrast
+    SDs keep `sd_label`. Unit-level contrasts and the predictive model's responses are unchanged.
+  - *Tier D*: a negligible tier D contrast is a negligible difference between populations
+    sampled for one stage only (Definitions, Tiers).
+  - *Display*: the load ROPE is one band on the fold-difference axis. The prevalence ROPE has no
+    single band on the odds ratio axis: per species, +/- 5 pp is converted to the log odds ratio
+    that gives that difference around the species' typical-site midpoint prevalence (posterior
+    median of the intercept) and drawn as a segment on its row (wider at low or high
+    prevalence). The segment is a display at one intercept value; the label is computed per draw,
+    so a contrast near the edge can carry a label the segment does not quite show.
 
 ## Stage 1 model
 
@@ -375,7 +427,8 @@ and R3 are kept from round 2, where R1 was the site threshold, now part of the c
 ## Stage 1 analyses (`03_contrast_analysis.Rmd`)
 
 - Per species and part: mean contrast (median, 50 / 95% intervals, pd, support via
-  `f_draw_agg`) with each stage's level at a typical site (prevalence %, median load among
+  `f_draw_agg`), its practical relevance (shares of draws below, inside and above the ROPE, ROPE
+  label, and labels at the sensitivity widths; Definitions) with each stage's level at a typical site (prevalence %, median load among
   positives; within-species context), contrast SD per level against its prior, variance shares,
   tier (with the reason for D), the time-segregated flag, and the stage sampling conditions
   (SMDs, share of swabs in co-sampled events).
@@ -404,6 +457,17 @@ Examples are from the round 2 fits; numbers will shift with round 3.
 **Mean contrast (Q1).** Report the posterior median with its 50% and 95% intervals and the
 support label from `f_draw_agg` (pd: the probability the contrast has the sign of its median).
 Tier D intervals describe the sampled sites only (Definitions).
+
+The results text describes mean contrasts by their ROPE label (Definitions, "Practical
+relevance"): strong / weak support for a meaningful difference, negligible, or unresolved. pd is
+reported alongside, as the ROPE-free measure of direction: a contrast can have pd near 1 and
+still be unresolved when its interval reaches into the ROPE (a small but certain difference).
+**Unresolved is not negligible**: "negligible" needs the whole 95% interval inside the ROPE,
+which only well-informed contrasts reach; wide intervals (many tier C / D species) are
+unresolved, i.e. the data cannot rule out a meaningful difference in either direction. E.g.
+"the load contrast of species X is negligible (fold difference 1.1 [0.8, 1.5], inside the ROPE
+of 0.60-1.68)". Read the label next to the sensitivity widths when a contrast sits near an
+edge.
 
 **Contrast SDs (Q2)**, read against the prior (exponential(2): median ~0.35, 95% range
 0-1.5). Each SD is variation *of the subadult - adult difference* between units at that level,
@@ -842,7 +906,13 @@ Upstream: `size_bd_unified/01_model_data.Rmd` (model data); GAM data from `size_
   Phi(|mean| / SD).
 - **Variance share**: SD^2 of a level / sum over modeled levels (Q2).
 - **pd / support**: probability of direction (share of draws with the sign of the median), and
-  the labels `f_draw_agg` derives from it.
+  the labels `f_draw_agg` derives from it (0-based: strong = 0 outside the 95% interval, weak = 0
+  outside the 50% interval only). Certainty about the sign, not the size of an effect. Used for
+  correlations and slopes; reported for mean contrasts alongside the ROPE label.
+- **ROPE (region of practical equivalence)**: an interval around 0 inside which a difference is
+  taken as too small to matter, fixed in advance (load +/- 0.52 ln, prevalence +/- 5 pp;
+  Definitions). Gives mean contrasts four labels: strong / weak support for a meaningful
+  difference, negligible, unresolved.
 - **R-hat**: agreement between chains (rank-normalized bulk and folded tail versions; the larger
   is reported). > 1.01 = chains disagree. Fixed by longer runs when chains explore slowly, by
   more chains when one is stuck, and by changing the model when it is not identified.
@@ -1099,6 +1169,20 @@ Dated one-liners; the reasoning is in the linked sections.
   positive log(copies / SVL) (mean, so it sums per population-year); bootstrap of individuals
   within species x literature-cutoff class, 500 replicates. The three field-label species
   (*A. mavortium*, *N. viridescens*, *R. luteiventris*) have no cutoff and are left out.
+- 2026-12-11: ROPE for species mean contrasts (Definitions, "Practical relevance"), fixed
+  before any labels were computed. Load +/- 0.52 ln (0.5 x swab-to-swab replicate SD of 0.45
+  log10, flat above 100 copies per swab; chosen over 1.0 x the extract replicate SD, 0.29 log10,
+  because each data point is one swab and carries the whole swab-to-swab noise). Prevalence
+  +/- 5 pp at a typical site, per draw (chosen over +/- 0.18 log OR, Kruschke's default, whose
+  meaning shifts with baseline prevalence; and over a detection-agreement anchor, since
+  positive / negative agreement between replicate swabs depends strongly on load). One load ROPE
+  for all species because the replicate SD is flat over the analysis' load range; a
+  species-specific load ROPE would follow only if it were not. Labels strong / weak / negligible
+  / unresolved; sensitivity at 0.25 x / 1.0 x (load) and 2.5 / 10 pp (prevalence). pd and
+  0-based support kept for direction; correlations, slopes and SDs unchanged. Cascade plots:
+  load ROPE as one band; prevalence ROPE as a per-species segment on the odds ratio axis
+  (option a, over no band or a percentage-point axis, which would break the odds ratio scale
+  shared with the scatter and phylogeny figures).
 
 ## Open questions
 
@@ -1172,3 +1256,11 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   add its figures / table to `build_intermediates.Rmd` and the supplement, next to the Bd
   cutoff check
 - [ ] `03` comments still use the old question numbers (e.g. "Q6", "Q2-Q5")
+- [ ] ROPE (2026-12-11): constants in `contrast_data_functions.R` (YAML `rope`); in `03`, the
+  shares below / inside / above the ROPE, `rope_label`, labels at the sensitivity widths and
+  the per-species prevalence segment edges (log OR at the typical-site midpoint), exported in
+  `contrast_03_a`; from cached draws, no refit. Then re-run `03` (summary and export chunks)
+- [ ] ROPE in the manuscript: `build_intermediates.Rmd` cascade plots coloured by ROPE label,
+  load band and per-species prevalence segments, ROPE columns in `contrast_table.csv`, captions;
+  methods definition with the replicate-SD source; whether a ROPE version of the net effect /
+  median effect scatter is added (to discuss)
