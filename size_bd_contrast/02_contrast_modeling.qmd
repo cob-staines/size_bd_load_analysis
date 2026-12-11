@@ -17,7 +17,7 @@ per row of `intermediates/01_contrast_jobs.csv`, by `array_index`). The formula,
 prep live in `contrast_model_functions.R`, which the cluster script copies verbatim: keep the two
 in sync.
 
-Run order: `size_bd_unified/01_model_data.Rmd` (model data), `01_contrast_tiers.Rmd` (job table),
+Run order: `00b_model_data.Rmd` (model data), `01_contrast_tiers.Rmd` (job table),
 then this script.
 
 # Setup
@@ -33,8 +33,8 @@ librarian::shelf(tidyverse, here, brms, cmdstanr, posterior, patchwork)
 models_dir = here("size_bd_contrast", "models")
 dir.create(models_dir, recursive = TRUE, showWarnings = FALSE)
 
-# data file created by size_bd_unified/01_model_data.Rmd
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data: frozen 2026-11-12 copy of 00b_model_data.Rmd's output (its header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 # constants, grouping columns, tier rules
 source(here("size_bd_contrast", "contrast_data_functions.R"))

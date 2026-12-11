@@ -109,8 +109,8 @@ figures_dir = here("size_bd_contrast", "figures")
 intermediates_dir = here("size_bd_contrast", "intermediates")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 
-# model data (brms_data), created by size_bd_unified/01_model_data.Rmd
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data (brms_data): frozen 2026-11-12 copy of 00b_model_data.Rmd's output (its header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 # add_contrast_groups, co_unit_flags, constants
 source(here("size_bd_contrast", "contrast_data_functions.R"))

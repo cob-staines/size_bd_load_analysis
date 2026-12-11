@@ -1,0 +1,847 @@
+---
+title: "00a_survey_data"
+output: html_document
+---
+
+Purpose: survey and swab records for the contrast workflow, from every data source, with each
+animal's life stage (svl cutoffs), Bd load cutoffs and population, plus the site registry for
+the climate cache.
+
+Ported 2026-12-11 from `size_bd_unified/00_survey_data.Rmd` (decoupling, README "Decoupling",
+phase 3). Method unchanged except the two RIBBiTR picks (below). Other changes: output paths and names (`intermediates/00a_*`); the stage
+rules come from this folder's `svl_stage_cutoffs.R` (the source of truth, identical to the
+original); the `data/rabo_clean.csv` write (read by nothing) and the closing exploratory svl
+histogram are not ported.
+
+Picks (decided 2026-12-11): where a swab has several qPCR results, or a capture several Bd
+swabs, one is kept by a **seeded random pick**: sorted on a hash of its id and a fixed salt
+(`pick_salt`), reproducible for a given database state. The original picked both at random
+inside the database, where the seed was not honoured: a re-run on 2026-12-11 changed the
+result for 1,077 swabs (mostly MLRG *R. sierrae* / *R. muscosa* reruns) and the swab for 37
+captures (*H. phyllodes*, *I. henselii*). The analysis therefore still reads the frozen
+2026-11-12 model data (`intermediates/00b_model_data_2026-11-12.RData`, the data every current fit
+used) until the planned refit before publication switches it to this script's output.
+
+The RIBBiTR records come from the live database, so records added or edited since a run still
+change the result; the picks are now deterministic for a given database state.
+
+Run order: this script -> `python/environmental_timeseries_pull/update_env_cache.py --registry
+size_bd_contrast/intermediates/00a_site_registry.csv` (climate for any new site-dates) ->
+`00b_model_data.Rmd`.
+
+## Setup
+
+```{r}
+#| eval: true
+#| output: false
+#| code-fold: true
+#| code-summary: "Show setup code"
+
+# setup
+librarian::shelf(tidyverse, dbplyr, here, janitor, RPostgres, DBI, RIBBiTR-BII/ribbitrrr, terra, rio)
+
+# subadult / adult stage rules (svl cutoffs and their references) per species and data source,
+# shared with 00b_model_data.Rmd: svl_stage_cutoffs, svl_cutoff_for(), svl_stage_case()
+source(here("size_bd_contrast", "svl_stage_cutoffs.R"))
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
+
+```
+
+## Datasets
+### RABO
+```{r}
+# Kupferberg et al. 2021 (doi:10.1002/eco.2395) skin swabs only. qPCR by the Briggs (UCSB) and
+# Catenazzi (FIU) labs, both reported as zoospore equivalents at 80x dilution. Belasen et al. and
+# the Amphibian Disease Portal records were not used: they largely duplicate these samples and
+# add data from other labs/standards
+kupferberg_raw = import(here("data", "Kupferberg_et_al._2021_doi10.1002_eco.2395.xlsx"), which = "SkinSwabSamples")
+
+rabo_clean = kupferberg_raw %>%
+  filter(species == "boylii",
+         stage %in% c("JUV", "Adult"),
+         !is.na(length)) %>%
+  dplyr::rename(sample_id = materialSampleID) %>%
+  mutate(svl_mm = as.numeric(length),
+         life_stage_simple = case_when(
+           svl_mm >= svl_cutoff_for("rana_boylii", "kupferberg2022") ~ "adult",
+           svl_mm < svl_cutoff_for("rana_boylii", "kupferberg2022") ~ "subadult"),
+         date = as.Date(eventdate),
+         # Ze is per swab (per-reaction quantity x extract dilution, quantityDetected x dilution).
+         # zoospore equivalents -> ITS copies (x60, SNARL estimate for Bd in R. muscosa/sierrae)
+         bd_its_copies = Ze * 60,
+         taxon_capture = tolower(paste0(Genus, "_", species)),
+         site = tolower(gsub(",", "", gsub(" ", "_", LocalityStreamReach))),
+         site = recode_values(site,
+                              c("coyote", "grapevinespring") ~ "coyote_grapevine",
+                              default = site),
+         region = "california",
+         country = "usa",
+         project = "kupferberg2022")
+
+rabo_sites = rabo_clean %>%
+  group_by(site) %>%
+  summarize(site_latitude = mean(decimalLatitude, na.rm = TRUE),
+            site_longitude = mean(decimalLongitude, na.rm = TRUE))
+
+rabo_valid = rabo_clean %>%
+  select(sample_id,
+         taxon_capture,
+         date,
+         site,
+         bd_its_copies,
+         life_stage_simple,
+         sex,
+         svl_mm,
+         region,
+         country,
+         project) %>%
+  left_join(rabo_sites, by = "site")
+
+```
+
+### ANCA
+```{r}
+# load tables
+anca_raw = read.csv(here("data", "doi_10_5061_dryad_4xgxd25t1__v20260821", "YOSE_Acanorus_Db_rev.csv"), na.strings = c("NA", ""))
+
+anca_qpcr_1 = read.csv(here("data", "doi_10_5061_dryad_4xgxd25t1__v20260821", "YOSE_Daversa_qPCR_210529_rev.csv"), na.strings = c("NA", "")) %>%
+  mutate(year_extracted = 2021)
+anca_qpcr_2 = read.csv(here("data", "doi_10_5061_dryad_4xgxd25t1__v20260821", "YOSE_Daversa_qPCR_230220_rev.csv"), na.strings = c("NA", "")) %>%
+  mutate(year_extracted = 2022)
+anca_qpcr_3 = read.csv(here("data", "doi_10_5061_dryad_4xgxd25t1__v20260821", "YOSE_Daversa_qPCR_240802_rev.csv"), na.strings = c("NA", "")) %>%
+  dplyr::rename(plate = plate..) %>%
+  mutate(year_extracted = 2023,
+         swab_id = as.character(swab_id))
+
+anca_sites_raw  = read.csv(here("data", "doi_10_5061_dryad_4xgxd25t1__v20260821", "YOSE_sites.csv"))
+                       
+# bind qpcr results
+peace = compare_df_cols(anca_qpcr_1,
+                        anca_qpcr_2,
+                        anca_qpcr_3)
+
+anca_results_raw = bind_rows(anca_qpcr_1,
+                             anca_qpcr_2,
+                             anca_qpcr_3) %>%
+  mutate(bd_load = if_else(is.nan(bd_load),
+                           0,
+                           bd_load),
+         start_quant = if_else(is.nan(start_quant),
+                           0,
+                           start_quant))
+
+peace = get_dupes(anca_results_raw, swab_id)
+
+anca_sites_clean = anca_sites_raw %>%
+  dplyr::rename(site_latitude = Y,
+                 site_longitude = X,
+                meadow_name = site,
+                meadow_ID = id) %>%
+  mutate(
+    # population = if_else(meadow_ID == 2407,
+                              # "72425_pop",
+                              # as.character(meadow_ID)),
+         meadow_ID = as.character(meadow_ID))
+  
+
+# join and clean
+anca_valid = anca_raw %>%
+  left_join(anca_results_raw, by = "swab_id") %>%
+  dplyr::rename(body_mass_g = wt,
+                bd_its_copies = bd_load) %>%
+  filter(!is.na(swab_id),
+         !is.na(species)) %>%
+  mutate(taxon_capture = recode_values(species,
+                                       "Ac" ~ "anaxyrus_canorus",
+                                       "Ps" ~ "pseudacris_regilla"),
+         svl_mm = if_else(sex_lifestage != "tadpole",
+                          svl_gosner,
+                          NA),
+         gosner_stage = if_else(sex_lifestage == "tadpole",
+                                svl_gosner,
+                                NA),
+         sex = if_else(sex_lifestage %in% c("M", "F"),
+                       sex_lifestage,
+                       NA),
+         sex = recode_values(sex,
+                             "M" ~ "male",
+                             "F" ~ "female",
+                             default = NA),
+         life_stage = recode_values(sex_lifestage,
+                                    c("M", "F") ~ "adult",
+                                    "subadult" ~ "subadult",
+                                    "metamorph" ~ "metamorph",
+                                    "tadpole" ~ "larva",
+                                    default = NA),
+         life_stage_simple = case_when(
+           svl_mm >= svl_cutoff_for("anaxyrus_canorus", "daversa2026") ~ "adult",
+           life_stage %in% c("subadult", "adult") ~ "subadult",
+           .default = life_stage
+         ),
+         site = recode_values(meadow_name,
+           "Dana" ~ "2864",
+           "Delaney" ~ "2782",
+           "Lower Gaylor" ~ "2893",
+           "Mono Pass trail" ~ "2407",
+           default = as.character(meadow_ID)),
+         date = dmy(date),
+         country = "usa",
+         region = "california",
+         project = "daversa2026",
+         sample_id = as.character(entry_id)) %>%
+  filter(!is.na(svl_mm),
+         !is.na(bd_its_copies),
+         life_stage_simple %in% c("adult", "subadult"),
+         taxon_capture == "anaxyrus_canorus") %>%
+  left_join(anca_sites_clean %>%
+              select(-meadow_name), by = c("site" = "meadow_ID"))
+
+peace = anca_valid %>%
+  group_by(taxon_capture,
+           life_stage_simple) %>%
+  count()
+
+peace = anca_valid %>%
+  group_by(meadow_name,
+           site) %>%
+  count()
+
+peace = anca_raw %>%
+  group_by(meadow_ID,
+           meadow_name) %>%
+  count()
+
+peace = get_dupes(anca_valid, swab_id)
+```
+
+### RACA
+```{r}
+
+# csv data
+##  RACA data
+raca_clean = read.csv(here("data", "JPSL_RACA_Swabbed_Individuals_2026-03-03.csv")) %>%
+  clean_names() %>%
+  filter(life_stage %in% c("A", "S", "Y")) %>%
+  dplyr::rename(site = site_name,
+         body_mass_g = weight_g,
+         site_utme = utme_site,
+         site_utmn = utmn_site,
+         bd_its_copies = bd_swab_results_its) %>%
+  mutate(life_stage_simple = case_when(
+    svl_mm >= svl_cutoff_for("rana_cascadae", "RACA") ~ "adult",
+    svl_mm < svl_cutoff_for("rana_cascadae", "RACA") ~ "subadult"),
+    date = as.Date(date),
+    site = tolower(gsub(" ", "_", site)),
+    site_utm_zone = 11,
+    region = "W",
+    country = "usa",
+    project = "RACA",
+    taxon_capture = "rana_cascadae",
+    sample_id = paste0(bd_swab_id, "_", svl_mm)) %>%
+  filter(!is.na(bd_its_copies)) %>%
+  group_by(sample_id) %>%
+  slice_head(n = 1) %>%
+  ungroup()
+
+
+raca_sites = raca_clean %>%
+  select(site,
+         site_utme,
+         site_utmn) %>%
+  distinct()
+
+# convert to lat lon
+raca_points = cbind(raca_sites$site_utme,
+                    raca_sites$site_utmn)
+
+v_utm = vect(raca_points, crs="+proj=utm +zone=10 +datum=WGS84  +units=m")
+v_ll = project(v_utm, "+proj=longlat +datum=WGS84")
+v_lonlat = geom(v_ll)[, c("x", "y")]
+
+raca_sites_ll = raca_sites %>%
+  bind_cols(v_lonlat) %>%
+  dplyr::rename(site_longitude = x,
+         site_latitude = y) %>%
+  select(site,
+         site_latitude,
+         site_longitude)
+
+raca_valid = raca_clean %>%
+  left_join(raca_sites_ll, by = "site") %>%
+  select(sample_id,
+         taxon_capture,
+         date,
+         site,
+         bd_its_copies,
+         life_stage_simple,
+         life_stage,
+         sex,
+         svl_mm,
+         site_latitude,
+         site_longitude,
+         region,
+         country,
+         project)
+
+```
+
+### RALU
+```{r}
+ralu_raw = import_list(here("data", "Data Russell et al 2010 DAO.xlsx"))
+
+ralu_sites = ralu_raw[[2]] %>%
+  clean_names() %>%
+  mutate(site = tolower(pond_name))
+
+ralu_points = cbind(ralu_sites$x_nad83_zone11n,
+                    ralu_sites$y_nad83_zone11n)
+
+w_utm = vect(ralu_points, crs="+proj=utm +zone=11 +datum=WGS84  +units=m")
+w_ll = project(w_utm, "+proj=longlat +datum=WGS84")
+w_lonlat = geom(w_ll)[, c("x", "y")]
+
+ralu_sites_ll = ralu_sites %>%
+  bind_cols(w_lonlat) %>%
+  dplyr::rename(site_longitude = x,
+         site_latitude = y) %>%
+  select(site,
+         site_latitude,
+         site_longitude)
+
+
+ralu_clean = ralu_raw[[4]] %>%
+  clean_names() %>%
+  dplyr::rename(life_stage = age_class,
+                sample_id = unique_id_frog) %>%
+  mutate(taxon_capture = "rana_luteiventris",
+         date = as.Date(bd_sample_date),
+         site = tolower(pond_name),
+         region = "NW",
+         country = "usa",
+         life_stage_simple = recode_values(life_stage,
+                                           "ADULT" ~ "adult",
+                                           "JUVENILE" ~ "subadult",
+                                           "METAMORPH" ~ "metamorph"),
+         # actual_bd_load is per swab (per-reaction quantity already corrected for dilution).
+         # zoospore equivalents -> ITS copies (x60, SNARL estimate for Bd in R. muscosa/sierrae)
+         bd_its_copies = actual_bd_load * 60,
+         sex = tolower(sex),
+         project = "RALU",
+         # loads were provided already corrected for size; a constant svl_mm keeps the density
+         # on a similar scale to other species without changing within-species contrasts.
+         svl_mm = 25  # using smallest age glass SVL, as researchers used standardized swab lengths.
+         ) %>%
+  filter(!is.na(life_stage_simple),
+         !is.na(bd_its_copies),
+         life_stage_simple %in% c("adult", "subadult"))
+
+ralu_valid = ralu_clean %>%
+  left_join(ralu_sites_ll, by = "site") %>%
+  select(sample_id,
+         taxon_capture,
+         date,
+         site,
+         bd_its_copies,
+         life_stage_simple,
+         life_stage,
+         sex,
+         svl_mm,
+         site_latitude,
+         site_longitude,
+         region,
+         country,
+         project)
+```
+
+### USGS
+```{r}
+
+## laod USGS data
+usgs_raw = read.csv(here("data", "USGSBsalBdDataFull.csv"))
+
+usgs_clean = usgs_raw %>%
+  clean_names() %>%
+  dplyr::rename(site_latitude = latitude,
+         site_longitude = longitude,
+         svl_mm = body_length,
+         life_stage = age,
+         region = reg,
+         bd_its_copies = copy_num,
+         sample_id = swab_id) %>%
+  mutate(taxon_capture = tolower(gsub(" ", "_", scientific_name)),
+         svl_mm = if_else(taxon_capture == "ambystoma_mavortium" & svl_mm < 20,
+                          svl_mm * 10,
+                          svl_mm),
+         life_stage_simple = tolower(life_stage),
+         life_stage_simple = recode_values(life_stage_simple,
+                                        "juvenile" ~ "subadult",
+                                        default = life_stage_simple),
+         date = mdy(collection_date),
+         site = paste0("usgs_", site_id),
+         project = "usgs",
+         country = "usa",
+         sample_id = paste0(date, "_", sample_id)) %>%
+  filter(!is.na(taxon_capture),
+         !is.na(bd_its_copies),
+         !is.na(svl_mm),
+         life_stage_simple %in% c("subadult", "adult")) %>%
+  group_by(sample_id) %>%
+  slice_head(n = 1) %>%
+  ungroup() %>%
+  mutate(svl_mm = if_else(svl_mm == "433" & taxon_capture == "notophthalmus_viridescens",
+         43,
+         svl_mm))
+
+usgs_taxon_valid = usgs_clean %>%
+  group_by(taxon_capture) %>%
+  summarize(n_adult = sum(life_stage_simple == "adult"),
+            n_subadult = sum(life_stage_simple == "subadult"),
+            .groups = "drop") %>%
+  filter(n_adult >= 14,
+         n_subadult >= 14,
+         taxon_capture != "lithobates_chiricahuensis")
+
+usgs_valid = usgs_clean %>%
+  filter(taxon_capture %in% usgs_taxon_valid$taxon_capture) %>%
+  select(sample_id,
+         taxon_capture,
+         svl_mm,
+         sex,
+         life_stage_simple,
+         life_stage,
+         date,
+         bd_its_copies,
+         site,
+         site_latitude,
+         site_longitude,
+         region,
+         country,
+         project)
+
+usgs_spp = usgs_valid %>%
+  group_by(taxon_capture,
+           life_stage_simple) %>%
+  count()
+
+peace = get_dupes(usgs_clean, sample_id)
+
+```
+
+### RIBBiTR, etc.
+```{r}
+# RIBBiTR data
+
+# seeded, reproducible random picks (decided 2026-12-11): where a swab has several qPCR results,
+# or a capture several Bd swabs, one is kept by sorting on md5(id || pick_salt), a hash unrelated
+# to run date, plate or name, so the pick is random in effect but the same on every run for a
+# given database state. changing pick_salt is the equivalent of changing a seed. (the original
+# used slice_sample(seed = ...) inside the database, where the seed was not honoured)
+pick_salt = "size_bd"
+
+region_valid_pa = c("altos_de_campana",
+                    "caribbean",
+                    "el_cope",
+                    "el_valle",
+                    "santa_fe")
+
+## Connect to DB
+dbcon = hopToDB("railway", hopReg = FALSE)
+
+# table pointers
+db_bd = tbl(dbcon, Id("survey_data", "bd_qpcr_results"))
+db_sample = tbl(dbcon, Id("survey_data", "sample"))
+db_capture = tbl(dbcon, Id("survey_data", "capture"))
+db_survey = tbl(dbcon, Id("survey_data", "survey"))
+db_visit = tbl(dbcon, Id("survey_data", "visit"))
+db_project = tbl(dbcon, Id("survey_data", "project"))
+db_site = tbl(dbcon, Id("survey_data", "site"))
+db_region = tbl(dbcon, Id("survey_data", "region"))
+db_country = tbl(dbcon, Id("survey_data", "country"))
+
+
+# preliminary data
+bd_sample = db_sample %>%
+  right_join(db_capture, by = "capture_id") %>%
+  left_join(db_survey, by = "survey_id") %>%
+  left_join(db_visit, by = "visit_id") %>%
+  left_join(db_site, by = "site_id") %>%
+  left_join(db_region, by = "region_id") %>%
+  left_join(db_country, by = "country_id") %>%
+  left_join(db_project, by = "project_id") %>%
+  filter(sample_type == "bd",
+         !is.na(taxon_capture),
+         country != "panama" | (country == "panama" & region %in% region_valid_pa),
+         !is.na(site_latitude)) %>%
+  inner_join(db_bd %>%
+              filter(!is.na(bd_detected)) %>%
+              # limit to one qPCR result per sample: seeded random pick (pick_salt above).
+              # result_id is unique, so the hash has no ties in practice; result_id breaks any
+              # that remain. window_order() takes only bare columns, so the key is made first
+              mutate(pick_key = sql(paste0("md5(CAST(result_id AS TEXT) || '", pick_salt, "')"))) %>%
+              group_by(sample_id) %>%
+              window_order(pick_key, result_id) %>%
+              filter(row_number() == 1L) %>%
+              ungroup() %>%
+              select(sample_id,
+                     bd_detected,
+                     bd_its1_copies_per_swab), by = "sample_id")
+
+# # define populations
+# bd_population = bd_sample %>%
+#   left_join(sn_populations, by = "site", copy = TRUE) %>%
+#   mutate(population = case_when(
+#     region == "california" ~ population_sn,
+#     site == "hatchery" ~ "admin_pond",
+#     .default = site
+#   )) %>%
+#   filter(country != "panama" | (country == "panama" & region %in% region_valid_pa),
+#          !is.na(site_latitude))
+
+# define life stage simple
+bd_life_stage = bd_sample %>%
+  filter(life_stage %in% c("adult",
+                           "subadult",
+                           "juvenile",
+                           NA)) %>%
+  # svl cutoffs per species from svl_stage_cutoffs.R (dataset "ribbitr_db"; references there).
+  # svl_stage_case() writes them out as one case_when(), which dbplyr runs inside the database
+  # query: svl_mm >= cutoff -> adult, below -> subadult (r. muscosa / sierrae subadults also
+  # need svl_mm > 8), species without a rule -> NA (dropped below). animals without svl are
+  # dropped below too.
+  mutate(life_stage_simple = !!svl_stage_case(filter(svl_stage_cutoffs, dataset == "ribbitr_db"))) %>%
+  filter(!is.na(life_stage_simple),
+         !is.na(svl_mm))
+
+# identify valid species & populations
+## drop pops without both adults and juveniles
+## drop species without 14 or more adults and juveniles each
+# pop_taxa_valid = bd_life_stage %>%
+#   group_by(taxon_capture, population) %>%
+#   summarize(n_adult = sum(as.integer(life_stage_simple == "adult")),
+#             n_subadult = sum(as.integer(life_stage_simple == "subadult")),
+#             .groups = "drop")
+# %>%
+#   filter(n_adult > 0,
+#          n_subadult > 0)
+
+taxa_valid = bd_life_stage %>%
+  # inner_join(pop_taxa_valid %>%
+  #              select(taxon_capture,
+  #                     population), by = c("taxon_capture", "population")) %>%
+  group_by(taxon_capture) %>%
+  summarize(n_adult = sum(as.integer(life_stage_simple == "adult"), na.rm = TRUE),
+            n_subadult = sum(as.integer(life_stage_simple == "subadult"), na.rm = TRUE),
+            .groups = "drop") %>%
+  filter(n_adult >= 14,
+         n_subadult >= 14 | taxon_capture == "anaxyrus_canorus")
+
+# identify valid samples
+bd_sample_valid = bd_life_stage %>%
+  mutate(year = year(date),
+         project = project_id) %>%
+  # inner_join(pop_taxa_valid, by = c("taxon_capture", "population")) %>%
+  inner_join(taxa_valid, by = "taxon_capture") %>%
+  # limit to 1 bd sample per capture: seeded random pick (pick_salt above), on the swab's
+  # sample_id (unique; sample_name can be missing or carry meaning, e.g. a swab-type suffix)
+  mutate(pick_key = sql(paste0("md5(CAST(sample_id AS TEXT) || '", pick_salt, "')"))) %>%
+  group_by(capture_id) %>%
+  window_order(pick_key, sample_id) %>%
+  filter(row_number() == 1L) %>%
+  ungroup() %>%
+  select(bd_detected,
+         bd_its1_copies_per_swab,
+         sample_name,
+         capture_id,
+         taxon_capture,
+         life_stage,
+         life_stage_simple,
+         svl_mm,
+         body_mass_g,
+         sex,
+         date,
+         site,
+         site_latitude,
+         site_longitude,
+         site_elevation_m,
+         # population,
+         region,
+         country,
+         project) %>%
+  collect()
+
+# final data selection and cleaning for model
+ribbitr_valid = bd_sample_valid %>%
+  dplyr::rename(bd_its_copies = bd_its1_copies_per_swab,
+                sample_id = sample_name) %>%
+  select(sample_id,
+         bd_its_copies,
+         taxon_capture,
+         life_stage,
+         life_stage_simple,
+         svl_mm,
+         body_mass_g,
+         sex,
+         date,
+         site,
+         site_latitude,
+         site_longitude,
+         site_elevation_m,
+         # population,
+         region,
+         country,
+         project)
+
+```
+
+### BOFA
+```{r}
+### Boana faber
+bofa_raw = read_tsv(here("data", "Boana_faber_capture_data_for_Cob.csv"))
+
+bofa_clean = bofa_raw %>%
+  clean_names() %>%
+  mutate(
+    date = as.Date(capture_date, format = "%d/%m/%Y"),
+    svl_mm = as.numeric(svl),
+    life_stage_simple = case_when(
+      svl_mm < svl_cutoff_for("boana_faber", "BOFA") ~ "subadult",
+      svl_mm >= svl_cutoff_for("boana_faber", "BOFA") ~ "adult",
+      .default = NA),
+    # single qPCR replicate per sample, as for other datasets: Q1, or Q2 where Q1 failed ("N/A").
+    # samples with no value in either replicate are negatives (confirmed with the data source)
+    bd_its_copies = coalesce(suppressWarnings(as.numeric(bd_q1)), suppressWarnings(as.numeric(bd_q2))),
+    bd_its_copies = if_else(is.na(bd_its_copies), 0, bd_its_copies),
+    taxon_capture = "boana_faber",
+    site = tolower(gsub(" ", "_", capture_site)),
+    site = if_else(grepl("o_paulo$", site), "joao_paulo", site),
+    region = case_when(
+      site == "lago_anta" ~ "santa_virginia",
+      .default = "sao_luis_paraitinga"),
+    country = "brazil",
+    project = "BOFA"
+  ) %>%
+  filter(!is.na(life_stage_simple),
+         !is.na(bd_its_copies),
+         life_stage_simple %in% c("adult", "subadult"),
+         site != "roberto")
+
+bofa_sites = bofa_clean %>%
+  group_by(site) %>%
+  summarize(site_latitude = mean(lat, na.rm = TRUE),
+            site_longitude = mean(long, na.rm = TRUE)) %>%
+  # manually correct lat/lon for lago_anta, to align with other datasets
+  mutate(site_latitude = if_else(site == "lago_anta", -23.38511, site_latitude),
+         site_longitude = if_else(site == "lago_anta", -45.18707, site_longitude))
+
+bofa_valid = bofa_clean %>%
+  left_join(bofa_sites, by = "site") %>%
+  select(sample_id,
+         taxon_capture,
+         date,
+         site,
+         site_latitude,
+         site_longitude,
+         bd_its_copies,
+         life_stage_simple,
+         svl_mm,
+         region,
+         country,
+         project)
+
+```
+
+## Combine datasets
+```{r}
+
+## populations
+pops_in = read.csv(here("data", "size_load_pop_1_2026-11-11.csv"))
+
+all_populations = pops_in %>%
+  select(site, pop_id) %>%
+  dplyr::rename(population = pop_id) %>%
+  mutate(population = if_else(!is.na(population), paste0(as.character(population), "_pop"), site),
+         site = as.character(site)) %>%
+  select(site,
+         population)
+
+column_check = compare_df_cols(rabo_valid,
+                               anca_valid,
+                               raca_valid,
+                               ralu_valid,
+                               usgs_valid,
+                               ribbitr_valid,
+                               bofa_valid)
+
+bd_model = bind_rows(rabo_valid,
+                     anca_valid,
+                     raca_valid,
+                     ralu_valid,
+                     usgs_valid,
+                     ribbitr_valid,
+                     bofa_valid
+                     ) %>%
+  left_join(all_populations, by = "site") %>%
+  # sites missing from the population file (added after it was made) are their own
+  # population, as for unclustered sites in the file. listed below (sites_without_population)
+  mutate(population_from_file = !is.na(population),
+         population = coalesce(population, site)) %>%
+  # Bd load cutoffs (ITS1 copies per swab). co100 is the main analysis: ~50% detection for
+  # the Qiagen-RZ pipeline and ~1-3 template copies per reaction (rz-snarl-qpcr-comparison).
+  # sensitivity analyses: co0 (no cutoff, any positive qPCR result), co30, co300 and co1000
+  # (PrepMan-SNARL 50% detection).
+  mutate(year = year(date),
+         # harmonise sex labels across sources (F/Female/f, M/Male/m; U/Unknown/not determined/NA)
+         sex = case_when(tolower(sex) %in% c("f", "female") ~ "female",
+                         tolower(sex) %in% c("m", "male") ~ "male",
+                         .default = "unknown"),
+         bd_load_co0 = bd_its_copies,
+         bd_detected_co0 = bd_load_co0 > 0,
+         bd_load_co0_density = bd_load_co0 / svl_mm,
+
+         bd_load_co30 = if_else(bd_its_copies < 30,
+                              0,
+                              bd_its_copies),
+         bd_detected_co30 = bd_load_co30 > 0,
+         bd_load_co30_density = bd_load_co30 / svl_mm,
+
+         bd_load_co100 = if_else(bd_its_copies < 100,
+                              0,
+                              bd_its_copies),
+         bd_detected_co100 = bd_load_co100 > 0,
+         bd_load_co100_density = bd_load_co100 / svl_mm,
+         
+         bd_load_co300 = if_else(bd_its_copies < 300,
+                              0,
+                              bd_its_copies),
+         bd_detected_co300 = bd_load_co300 > 0,
+         bd_load_co300_density = bd_load_co300 / svl_mm,
+         
+         bd_load_co1000 = if_else(bd_its_copies < 1000,
+                              0,
+                              bd_its_copies),
+         bd_detected_co1000 = bd_load_co1000 > 0,
+         bd_load_co1000_density = bd_load_co1000 / svl_mm)
+
+# drop species with no Bd detections in either life stage (e.g. spea_multiplicata),
+# as they carry no information on life stage contrasts. uses the main cutoff (co100),
+# applied before any model, so the species set is identical across all cutoff models.
+# (species with positives only below 100 copies would be uninformative in the main analysis)
+taxa_no_detections = bd_model %>%
+  group_by(taxon_capture) %>%
+  summarise(n_pos = sum(bd_detected_co100), .groups = "drop") %>%
+  filter(n_pos == 0) %>%
+  pull(taxon_capture)
+
+taxa_no_detections
+
+bd_model = bd_model %>%
+  filter(!taxon_capture %in% taxa_no_detections)
+
+(sites_without_population = bd_model %>%
+  filter(!population_from_file) %>%
+  count(taxon_capture, project, site, name = "n_samples"))
+
+pops_projects = bd_model %>%
+  group_by(project, population) %>%
+  count()
+
+bd_model = bd_model %>%
+  select(-population_from_file)
+
+# checks
+sum(is.na(bd_model$bd_its_copies))
+sum(is.na(bd_model$taxon_capture))
+sum(is.na(bd_model$population))
+
+(bd_model_stats = bd_model %>%
+  group_by(taxon_capture, country) %>%
+  summarise(regions = paste(sort(unique(region)), collapse = ", "),
+            population_n = n_distinct(population),
+            site_n = n_distinct(site),
+            year_first = year(min(date)),
+            year_last = year(max(date)),
+            year_count = n_distinct(year(date)),
+            adult_n = sum(life_stage_simple == "adult"),
+            subadult_n = sum(life_stage_simple == "subadult"),
+            .groups = "drop") %>%
+  arrange(country,
+          taxon_capture))
+
+# clean up rounding error lat/lons
+distinct_sites_clean = bd_model %>%
+  group_by(site) %>%
+  summarise(site_latitude = mean(site_latitude, na.rm = TRUE),
+            site_longitude = mean(site_longitude, na.rm = TRUE),
+            .groups = "drop")
+
+bd_model_clean = bd_model %>%
+  select(-site_latitude,
+         -site_longitude) %>%
+  left_join(distinct_sites_clean, by = "site")
+
+distinct_sites = bd_model_clean %>%
+  distinct(population,
+           site,
+           site_latitude,
+           site_longitude)
+
+coords <- distinct_sites |>
+  select(lon = site_longitude, lat = site_latitude) |>
+  as.matrix()
+
+site_dist_mat <- terra::distance(coords, lonlat = TRUE, unit = "km", symmetric = TRUE) |>
+  as.matrix()
+
+dimnames(site_dist_mat) <- list(distinct_sites$site, distinct_sites$site)
+
+site_pop_dist <- site_dist_mat |>
+  as_tibble(rownames = "site_a") |>
+  pivot_longer(-site_a,
+               names_to = "site_b",
+               values_to = "distance_km") |>
+  filter(site_a != site_b) |>
+  left_join(distinct_sites %>%
+              dplyr::select(site,
+                     population) %>%
+              dplyr::rename(site_a = site,
+                     population_a = population), by = "site_a") |>
+  left_join(distinct_sites %>%
+              dplyr::select(site,
+                     population) %>%
+              dplyr::rename(site_b = site,
+                     population_b = population), by = "site_b") %>%
+  filter(population_a != population_b,
+         distance_km < 0.2
+         ) %>%
+  arrange(distance_km)
+
+peace = get_dupes(bd_model, sample_id)
+(peace)
+```
+
+## Site registry
+```{r}
+# one row per site: the single definition of site coordinates and sampling dates.
+# next: python/environmental_timeseries_pull/update_env_cache.py pulls climate data for
+# any registry cell-dates not yet cached, then 00b_model_data.Rmd joins it to the samples
+site_registry = bd_model_clean %>%
+  group_by(site) %>%
+  summarise(latitude = dplyr::first(site_latitude),
+            longitude = dplyr::first(site_longitude),
+            date_min = min(date),
+            date_max = max(date),
+            n_samples = n(),
+            .groups = "drop")
+
+if (anyNA(site_registry)) {
+  print(filter(site_registry, if_any(everything(), is.na)))
+  stop("sites with missing coordinates or dates")
+}
+
+write_csv(site_registry, file.path(intermediates_dir, "00a_site_registry.csv"))
+saveRDS(bd_model_clean, file.path(intermediates_dir, "00a_survey_clean.rds"))
+write_csv(bd_model_stats, file.path(intermediates_dir, "00a_survey_stats.csv"))
+
+```

@@ -15,7 +15,7 @@ method is unchanged, including the species list (>= 20 swabs of each stage): spe
 get no origin, and the readers fall back to day 1 for them, as before. The seasonal screen and
 coverage classes of the original are not used by the contrast workflow and are not ported.
 
-Run order: the model data (until phase 3: `size_bd_unified/01_model_data.Rmd`), then this
+Run order: `00b_model_data.Rmd` (model data; the analysis reads its frozen 2026-11-12 copy), then this
 script. Writes `intermediates/00g_season_origins.csv` (`taxon_capture`, `origin_week`,
 `origin_doy`).
 
@@ -26,9 +26,8 @@ librarian::shelf(tidyverse, here)
 intermediates_dir = here("size_bd_contrast", "intermediates")
 dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
 
-# model data (brms_data, subadults and adults): read from size_bd_unified until phase 3 ports the
-# model data here
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data (brms_data, subadults and adults): frozen 2026-11-12 copy (00b_model_data.Rmd header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 # week of the year (1-52; days 358-366 fold into week 52)
 season_data = brms_data %>%

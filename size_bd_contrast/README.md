@@ -4,7 +4,7 @@
 analysis: size_bd_contrast
 status: stage 1 fits (round 4 refits for the R3 change); analysis drafted; environment screen run; predictive model being planned
 replaces: size_bd_unified m11g (02/03/05; decided 2026-11-25, README "Relation to the unified model")
-uses_from_size_bd_unified: 01_model_data.Rmd (model data, site table)   # being removed: README "Decoupling" (decided 2026-12-11)
+uses_from_size_bd_unified: 03 m11g comparison only (phase 5)   # being removed: README "Decoupling" (decided 2026-12-11)
 uses_from_size_bd_season: 03 consistency section only (phase 5)   # being removed
 uses_from_size_bd_gam: brms_data_gam_2026-11-15.RData   # being removed
 shared_inputs: "data/ (raw files), python/environmental_timeseries_pull/ (weather cache), RIBBiTR database"   # repo-level, allowed
@@ -869,6 +869,8 @@ species).
 | `contrast_model_functions.R` | data prep, formula and prior builders by tier (copied into the cluster script) | written |
 | `report_functions.R` | `f_draw_agg` (posterior summaries, pd, support) and model checks (`conv_check`, `loo_check`, `ppc_stage`); ported verbatim 2026-12-11 from `size_bd_unified/contrast_functions.R` and `size_bd_season/season_check_functions.R` | written |
 | `svl_stage_cutoffs.R` | subadult / adult stage rules and their references per species and data source; **source of truth** since 2026-12-11 (ported from `size_bd_unified/`, whose copy is frozen) | written |
+| `00a_survey_data.Rmd` | survey and swab records from every source, life stages, Bd cutoffs, populations, site registry; ported 2026-12-11 from `size_bd_unified/00_survey_data.Rmd`, with reproducible RIBBiTR picks (seeded random pick, by a salted hash of the id, of one qPCR result per swab and one swab per capture); writes `00a_survey_clean.rds`, `00a_site_registry.csv`, `00a_survey_stats.csv`. Next: `python/environmental_timeseries_pull/update_env_cache.py --registry size_bd_contrast/intermediates/00a_site_registry.csv` (writes `00a_site_registry_cells.csv`) | written, run (random picks) |
+| `00b_model_data.Rmd` | model data: swab-date weather and KG zones joined to the survey records; ported 2026-12-11 from `size_bd_unified/01_model_data.Rmd`; writes `00b_model_data.RData`, `00b_modeling_sites.csv`. **The analysis reads the frozen `00b_model_data_2026-11-12.RData`** (the original output, used by every current fit) until the refit before publication | written, run |
 | `00c_site_climate.Rmd` | long-term site climate (CHELSA bioclim 1981-2010) and species-typical climate; ported 2026-12-11 from `size_bd_unified/site_bioclim.Rmd`; writes `00c_site_bioclim.csv`, `00c_species_bioclim.csv` | written, run |
 | `00d_phylogeny.Rmd` | maximum clade credibility tree (Jetz & Pyron 2018) pruned to the model species; ported 2026-12-11 from `size_bd_unified/03`; writes `00d_phylo_tree.nwk` | written, run |
 | `00e_species_habitat.qmd` | IUCN habitat breadth and aquatic index; ported 2026-12-11 from `size_bd_unified/04`; writes `inputs/iucn_habitat_metrics.csv` (tracked in git) only with `query_iucn = TRUE` | written, run |
@@ -909,7 +911,7 @@ decoupling never forces a refit.
 |---|---|---|
 | 1 | helper code: `report_functions.R` (`f_draw_agg`, `conv_check`, `loo_check`, `ppc_stage`), `svl_stage_cutoffs.R`, `env_functions.R` | done 2026-12-11: functions identical to the originals (deparse); sources repointed in 02, 03, 04, 05, 06, 08, `th_svl_sensitivity` |
 | 2 | small inputs: `00c_site_climate.Rmd`, `00d_phylogeny.Rmd`, `00e_species_habitat.qmd`, `00g_season_origins.Rmd` | done 2026-12-11: tree identical (Newick text, 37 tips), site / species bioclim byte-identical, season origins identical (34 species), IUCN re-query identical for every species except *S. multiplicata* (not in the current model data); readers repointed in 03, 04, 05, 08, 09 |
-| 3 | model data: `size_bd_unified/00_survey_data.Rmd` + `01_model_data.Rmd`, fixed output name, reproduction check against `bd_model_env_unified_2026-11-12.RData`; cluster `DATA_FILE` for future submissions only | to do |
+| 3 | model data: `00a_survey_data.Rmd`, `00b_model_data.Rmd` | done 2026-12-11: rebuild matches the original in rows (57,845), columns, species and stage counts, site table and registry, but not in Bd values: the random in-database picks changed the qPCR result for 1,077 RIBBiTR swabs (963 *R. sierrae*, 111 *R. muscosa*, 2 *P. regilla*, 1 *C. panamansis*; median ratio 0.98, middle half within about +-0.45 log10; 69 detection changes at 100 copies) and the swab for 37 captures (22 *H. phyllodes*, 15 *I. henselii*; *H. phyllodes* prevalence 0.447 -> 0.411). Picks made reproducible (seeded hash pick); the original output frozen as `intermediates/00b_model_data_2026-11-12.RData` (not tracked: survey records) and read by every script; cluster `DATA_FILE` unchanged (same file). Refit on the deterministic data before publication |
 | 4 | GAM data: `size_bd_gam/00`-`01`, reproduction check against `brms_data_gam_2026-11-15.RData` | to do |
 | 5 | remove the m11g and seasonal-model consistency sections of `03`; run-order headers; this README | to do |
 | 6 | independence test: no reads of the other workflows (grep), re-run with them renamed, manuscript exports unchanged | to do |
@@ -1245,6 +1247,22 @@ Dated one-liners; the reasoning is in the linked sections.
   svl_stage_cutoffs.R` is the source of truth for the stage rules, the `size_bd_unified` copy
   frozen. Phases 1 (helper code) and 2 (phylogeny, site climate, habitat, season origins) done
   the same day.
+- 2026-12-11: model data ported (decoupling phase 3, `00a` / `00b`). The original picked one
+  qPCR result per RIBBiTR swab and one swab per capture at random inside the database, where the
+  seed was not honoured, so a rebuild did not reproduce the data the fits used (README
+  "Decoupling", phase 3 row). Picks made reproducible. First chosen: the latest qPCR run and the
+  first swab by `sample_name`. Replaced the same day by a **seeded random pick** for both (sort
+  on md5 of `result_id` / the swab's `sample_id` with a fixed salt, `pick_salt` in `00a`), after
+  the latest-run rebuild showed later MLRG runs read systematically higher (1,025 swabs changed,
+  median +0.18 log10, mean +0.32): a run-order rule shifts loads in one direction, a random
+  pick keeps the original (random) design and leaves differences between runs as noise. The
+  switch was made on that shift, not on contrast results (none were looked at). Why MLRG
+  reruns read higher (standard, assay, extraction) is not examined here. One result per swab
+  kept (not a mean of runs), so every source carries single-result swab noise, as the load ROPE
+  assumes. Until the
+  refit, the analysis reads the frozen 2026-11-12 data (decision 2); **refit all contrast
+  models on the deterministic data before publication** (not immediately; then switch the
+  readers and the cluster `DATA_FILE` to `00b_model_data.RData`).
 
 ## Open questions
 
@@ -1287,6 +1305,10 @@ Dated one-liners; the reasoning is in the linked sections.
   the supplement (Q4), B1 / B3 candidates for Q5.
 
 Manuscript to-do (from the Manuscript plan, 2026-11-29):
+
+- [ ] Before publication: refit the contrast models on the reproducible model data (`00a`
+  seeded picks, decision log 2026-12-11), switch the readers from `00b_model_data_2026-11-12.RData` to
+  `00b_model_data.RData`, re-run 03 onward and check what moved
 
 - [x] Q1: cascade plots to the main text, contrasts on the phylogeny to the supplement
 - [x] Q2: replace the contraction-based "informed" label in `03` with the power-scaling

@@ -37,8 +37,8 @@ source(here("size_bd_contrast", "contrast_data_functions.R"))
 intermediates_dir = here("size_bd_contrast", "intermediates")
 figures_dir = here("size_bd_contrast", "figures")
 
-# stage 1 data (size_bd_unified/01_model_data.Rmd), as in 01 and 04
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# stage 1 data (frozen 2026-11-12 copy; 00b_model_data.Rmd), as in 01 and 04
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 # species table (01): inclusion, co-sampling, tiers, time-segregated flag, stage smds
 species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),

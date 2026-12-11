@@ -4,12 +4,11 @@ output: html_document
 ---
 
 Ported 2026-12-11 from `size_bd_unified/site_bioclim.Rmd` (decoupling, README "Decoupling", phase
-2): method unchanged; inputs (site table, model data) still read from `size_bd_unified/` until
-phase 3 ports the model data here; outputs written here as `intermediates/00c_site_bioclim.csv`
-and `00c_species_bioclim.csv`.
+2): method unchanged; inputs from `00b_model_data.Rmd` (site table, frozen model data); outputs
+`intermediates/00c_site_bioclim.csv` and `00c_species_bioclim.csv`.
 
 Purpose: long-term climate at each modeling site (CHELSA v2.1 bioclim, 1981-2010, 30 arc-seconds
-~1 km, the grid of the KG raster used in `01_model_data.Rmd`). The swab-date weather in the model
+~1 km, the grid of the KG raster used in `00b_model_data.Rmd`). The swab-date weather in the model
 data is "climate at sampling time" (a site surveyed only in midsummer looks warm), so it cannot
 describe a site's climate. Used downstream for (README `size_bd_contrast/README.md`, "Downstream
 models"):
@@ -30,8 +29,7 @@ Variables (decided 2026-11-26): the mean and the seasonality of each climate var
 | bio15 | `bio15_precip_seasonality` | coefficient of variation of monthly precipitation | % |
 
 Kept separate from the model data script so the model data `.RData` that every analysis loads does
-not change. Run order: the model data (writes the site table; until phase 3
-`size_bd_unified/01_model_data.Rmd`), the download below, then this script.
+not change. Run order: `00b_model_data.Rmd` (writes the site table), the download below, then this script.
 
 **Download (once, by hand)** into `data/chelsa_bioclim/` (gitignored with the rest of `data/`):
 one global GeoTIFF per variable, ~100-400 MB each, from the CHELSA v2.1 climatologies
@@ -58,15 +56,14 @@ librarian::shelf(tidyverse, here, terra)
 chelsa_dir = here("data", "chelsa_bioclim")
 intermediates_dir = here("size_bd_contrast", "intermediates")
 dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
-# inputs from the model data step: in size_bd_unified until phase 3 ports it here
-model_data_dir = here("size_bd_unified", "intermediates")
-
-# site table written by the model data script (coordinates, KG zone)
-sites = read_csv(file.path(model_data_dir, "size_bd_modeling_sites.csv"), show_col_types = FALSE) %>%
+# site table written by 00b_model_data.Rmd (coordinates, KG zone; identical for the frozen
+# 2026-11-12 model data and the 2026-12-11 rebuild)
+sites = read_csv(file.path(intermediates_dir, "00b_modeling_sites.csv"), show_col_types = FALSE) %>%
   mutate(site = as.character(site))
 
 # recorded site elevation, from the model data (present for some sites only)
-load(file.path(model_data_dir, "bd_model_env_unified_2026-11-12.RData"))
+# frozen model data (00b_model_data.Rmd header)
+load(file.path(intermediates_dir, "00b_model_data_2026-11-12.RData"))
 site_elevation = brms_data %>%
   mutate(site = as.character(site)) %>%
   group_by(site) %>%

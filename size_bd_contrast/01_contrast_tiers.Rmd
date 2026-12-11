@@ -28,7 +28,7 @@ In short:
   intercept level that barely splits its parent; R3 sigma varies by population only with >= 3
   populations with >= 20 positives (10 until round 3)
 
-Run order: `size_bd_unified/01_model_data.Rmd` (model data), then this script.
+Run order: `00b_model_data.Rmd` (model data), then this script.
 
 ```{r}
 #| eval: true
@@ -41,8 +41,8 @@ librarian::shelf(tidyverse, here)
 intermediates_dir = here("size_bd_contrast", "intermediates")
 dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Data file created by size_bd_unified/01_model_data.Rmd
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data: frozen 2026-11-12 copy of 00b_model_data.Rmd's output (its header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 source(here("size_bd_contrast", "contrast_data_functions.R"))
 

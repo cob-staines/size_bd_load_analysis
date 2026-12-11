@@ -49,7 +49,7 @@ source(here("size_bd_contrast", "contrast_data_functions.R"))
 intermediates_dir = here("size_bd_contrast", "intermediates")
 figures_dir = here("size_bd_contrast", "figures")
 
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"),
                          show_col_types = FALSE) %>%

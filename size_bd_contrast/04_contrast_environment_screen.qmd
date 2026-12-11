@@ -28,7 +28,7 @@ What this can and cannot say:
   seasonality, centered within species. Their slopes rest on species with co-sampled events at
   several sites in different climates (mostly the data-rich *Rana*).
 
-Run order: `size_bd_unified/01_model_data.Rmd` (model data), `00c_site_climate.Rmd`
+Run order: `00b_model_data.Rmd` (model data), `00c_site_climate.Rmd`
 (site climate), `01_contrast_tiers.Rmd` (species table), then this script. Fits are small (hundreds of rows) and cached with `file =`.
 
 # Setup
@@ -44,8 +44,8 @@ screen_dir = here("size_bd_contrast", "models", "environment_screen")
 dir.create(screen_dir, recursive = TRUE, showWarnings = FALSE)
 intermediates_dir = here("size_bd_contrast", "intermediates")
 
-# data file created by size_bd_unified/01_model_data.Rmd
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data: frozen 2026-11-12 copy of 00b_model_data.Rmd's output (its header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 # constants (min_swabs_unit, response_col), add_contrast_groups()
 source(here("size_bd_contrast", "contrast_data_functions.R"))

@@ -20,7 +20,7 @@ read by `05` and `08`. IUCN assessments are revised over time, so a re-query can
 traits: it runs only with `query_iucn = TRUE` (it also needs the API token), prints what changed,
 and any change shows as a git diff of the file, to be reviewed (and logged) before committing.
 
-Run order: the model data (until phase 3: `size_bd_unified/01_model_data.Rmd`), then this script.
+Run order: `00b_model_data.Rmd` (model data; the analysis reads its frozen 2026-11-12 copy), then this script.
 Needs the environment variable `iucn_token` (IUCN Red List API v4) only when re-querying.
 
 # Setup
@@ -48,8 +48,8 @@ habitat_current
 ```{r}
 #| eval: !expr query_iucn
 
-# model data (brms_data): read from size_bd_unified until phase 3 ports the model data here
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# model data (brms_data): frozen 2026-11-12 copy (00b_model_data.Rmd header)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 
 species_list = brms_data %>%
   group_by(taxon_capture) %>%

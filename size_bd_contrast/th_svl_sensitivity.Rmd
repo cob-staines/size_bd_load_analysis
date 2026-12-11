@@ -80,8 +80,8 @@ modeled_contrast = read_csv(file.path(intermediates_dir, "03_contrast_species_su
 ## Data and settings
 
 ```{r}
-# same model data as the contrast fits (brms_data from size_bd_unified/01_model_data.Rmd)
-load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+# same model data as the contrast fits (brms_data, frozen 2026-11-12 copy; 00b_model_data.Rmd)
+load(here("size_bd_contrast", "intermediates", "00b_model_data_2026-11-12.RData"))
 svl_data_tag = "2026-11-12"
 
 # grid in percent, so the reference (100) is matched exactly
