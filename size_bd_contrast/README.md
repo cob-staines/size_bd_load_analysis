@@ -914,7 +914,7 @@ decoupling never forces a refit.
 | 3 | model data: `00a_survey_data.Rmd`, `00b_model_data.Rmd` | done 2026-12-11: rebuild matches the original in rows (57,845), columns, species and stage counts, site table and registry, but not in Bd values: the random in-database picks changed the qPCR result for 1,077 RIBBiTR swabs (963 *R. sierrae*, 111 *R. muscosa*, 2 *P. regilla*, 1 *C. panamansis*; median ratio 0.98, middle half within about +-0.45 log10; 69 detection changes at 100 copies) and the swab for 37 captures (22 *H. phyllodes*, 15 *I. henselii*; *H. phyllodes* prevalence 0.447 -> 0.411). Picks made reproducible (seeded hash pick); the original output frozen as `intermediates/00b_model_data_2026-11-12.RData` (not tracked: survey records) and read by every script; cluster `DATA_FILE` unchanged (same file). Refit on the deterministic data before publication |
 | 4 | GAM data: `00f1_gam_survey_data.Rmd`, `00f2_gam_model_data.Rmd`, with the seeded picks of phase 3; original output frozen as `intermediates/00f2_gam_data_2026-11-15.RData` (byte-identical copy) and read by `06`; cluster unaffected (reads `06_gam_model_data.rds`) | done 2026-12-11: rebuild matches the frozen data in rows (56,082), columns, swabs, stage counts, site registry and every non-database source; only the qPCR pick differs (1,026 swabs, mostly MLRG; median log10 shift +0.01, largest prevalence change 0.14 pp, largest mean ln load change 0.017). The 43,008 RIBBiTR swabs shared with `00b` got the same qPCR result in both separate queries (the random picks disagreed on 1,040): the seeded pick is reproducible. `06` exports byte-identical |
 | 5 | remove the m11g and seasonal-model consistency sections of `03`; run-order headers; this README | done 2026-12-11: both sections and their exports (`03_contrast_consistency_m11g.csv`, the two consistency figures; read by nothing else) removed; no script reads `size_bd_unified`, `size_bd_season` or `size_bd_gam` (mentions left are provenance notes) |
-| 6 | independence test: no reads of the other workflows (grep), re-run with them renamed, manuscript exports unchanged | to do |
+| 6 | independence test: no reads of the other workflows (grep), re-run with them renamed, manuscript exports unchanged | done 2026-12-11: with `size_bd_unified`, `size_bd_season` and `size_bd_gam` renamed, 00c, 00d, 00g, 01, 03, 04, 08, 09 and both th_ scripts ran, and all 45 exports (33 intermediates, 12 manuscript files) were byte-identical to those before. Not re-run: 00a / 00b / 00f1 / 00f2 (database; checked in phases 3-4), 02 / 05 / 06 (fits), 07 |
 
 ## Glossary
 
@@ -1246,7 +1246,8 @@ Dated one-liners; the reasoning is in the linked sections.
   agreement was checked when the contrast models replaced it); (5) `size_bd_contrast/
   svl_stage_cutoffs.R` is the source of truth for the stage rules, the `size_bd_unified` copy
   frozen. Phases 1 (helper code) and 2 (phylogeny, site climate, habitat, season origins) done
-  the same day.
+  the same day; phases 3-6 also, and the independence test passed (README "Decoupling"): the
+  workflow now runs with the other three folders absent.
 - 2026-12-11: model data ported (decoupling phase 3, `00a` / `00b`). The original picked one
   qPCR result per RIBBiTR swab and one swab per capture at random inside the database, where the
   seed was not honoured, so a rebuild did not reproduce the data the fits used (README
