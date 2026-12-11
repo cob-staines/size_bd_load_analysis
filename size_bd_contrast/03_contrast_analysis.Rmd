@@ -137,7 +137,7 @@ jobs_fit = contrast_jobs %>% filter(job %in% names(model_files)[file.exists(mode
 # phylogenetic order for plots and tables: tips of the pruned tree from the unified analysis, in
 # plotting order after ladderizing (so sister species are adjacent). species not in the tree go
 # last, alphabetically.
-phylo_tree = ape::ladderize(ape::read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk")))
+phylo_tree = ape::ladderize(ape::read.tree(here("size_bd_contrast", "intermediates", "00d_phylo_tree.nwk")))
 is_tip = phylo_tree$edge[, 2] <= ape::Ntip(phylo_tree)
 tip_order = phylo_tree$tip.label[phylo_tree$edge[is_tip, 2]]
 fit_species = unique(jobs_fit$taxon_capture)
@@ -1353,10 +1353,10 @@ p_int_contrast_load
 
 # tier A species: each co-sampled event's contrast against time of year, on each species' own
 # seasonal calendar (starting at the middle of its longest sampling gap, from
-# size_bd_season/01_season_screen.Rmd, so seasons crossing the new year stay continuous). colored
+# 00g_season_origins.Rmd, so seasons crossing the new year stay continuous). colored
 # by year. grey band = species mean contrast (95%). events not co-sampled are omitted: their
 # contrast is the site-year contrast plus shrinkage, not an observation.
-season_origins = read_csv(here("size_bd_season", "intermediates", "01_season_species_all.csv"),
+season_origins = read_csv(here("size_bd_contrast", "intermediates", "00g_season_origins.csv"),
                           show_col_types = FALSE) %>%
   select(taxon_capture, origin_doy)
 
@@ -2290,9 +2290,9 @@ sex_modeled = species_summary %>%
 
 sex_check %>% count(response, raw_flag, matched_flag)
 
-# ---- phylogeny: the unified analysis' tree pruned to this analysis' species ----
+# ---- phylogeny: the tree of 00d_phylogeny.Rmd pruned to this analysis' species ----
 # (the tree used for species order above and by 05)
-desc_tree = ape::keep.tip(ape::read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk")),
+desc_tree = ape::keep.tip(ape::read.tree(here("size_bd_contrast", "intermediates", "00d_phylo_tree.nwk")),
                           intersect(fit_species, phylo_tree$tip.label))
 missing_tips = setdiff(fit_species, desc_tree$tip.label)
 if (length(missing_tips) > 0) warning("species not in the tree: ", paste(missing_tips, collapse = ", "))

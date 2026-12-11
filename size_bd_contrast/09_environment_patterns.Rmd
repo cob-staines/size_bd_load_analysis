@@ -22,7 +22,7 @@ with the factors they are confounded with (season, life-history timing, sampling
 Inputs: stage 1 unit summaries from `03` (`03_contrast_group_contrasts.csv`,
 `03_group_intercepts.csv`: posterior mean / sd of each event's, site-year's and population's
 contrast and intercept, fixed + random parts), the stage 1 data (conditions per unit), the
-season origins (`size_bd_season/01`) and the separability table of `08`. No models are fit: the
+season origins (`00g_season_origins.Rmd`) and the separability table of `08`. No models are fit: the
 Layer 2 regressions are least squares on posterior means, as descriptions.
 
 Reading:
@@ -72,7 +72,7 @@ within_cor = function(x, y, g) {
 # Units and their conditions
 
 ```{r unit-conditions}
-season_origins = read_csv(here("size_bd_season", "intermediates", "01_season_species_all.csv"),
+season_origins = read_csv(here("size_bd_contrast", "intermediates", "00g_season_origins.csv"),
                           show_col_types = FALSE) %>%
   select(taxon_capture, origin_doy)
 

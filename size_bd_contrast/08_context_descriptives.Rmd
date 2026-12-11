@@ -72,7 +72,7 @@ larval period mostly within *Rana*.
 
 ```{r species-traits}
 # habitat breadth and aquatic index: IUCN habitat metrics (as in 05)
-habitat = read_csv(here("size_bd_unified", "intermediates", "iucn_habitat_metrics.csv"),
+habitat = read_csv(here("size_bd_contrast", "inputs", "iucn_habitat_metrics.csv"),
                    show_col_types = FALSE) %>%
   select(taxon_capture, habitat_breadth, aquatic_index)
 
@@ -84,8 +84,8 @@ species_notes = read_csv(here("data", "species_notes_2026-11-26.csv"), show_col_
   transmute(taxon_capture = species, age_metamorphosis = `Age at Metamorphosis`)
 
 # species climate: CHELSA bioclim 1981-2010, mean over each species' sites
-# (size_bd_unified/site_bioclim.Rmd)
-species_climate = read_csv(here("size_bd_unified", "intermediates", "species_bioclim.csv"),
+# (00c_site_climate.Rmd)
+species_climate = read_csv(here("size_bd_contrast", "intermediates", "00c_species_bioclim.csv"),
                            show_col_types = FALSE) %>%
   select(taxon_capture,
          bio1_temp_mean = bio1_temp_mean_mean,
@@ -149,7 +149,7 @@ species_traits %>% count(geo_region, extended_larval)
 ```{r tree-heatmap}
 #| fig-width: 12
 #| fig-height: 9
-tree = keep.tip(read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk")), included)
+tree = keep.tip(read.tree(here("size_bd_contrast", "intermediates", "00d_phylo_tree.nwk")), included)
 
 # continuous traits, standardized across the 31 species (z: sd units from the species mean), so
 # one color scale fits all. climate as in the screen: precipitation on log
@@ -436,12 +436,12 @@ contrast_data %>%
 
 ```{r swab-data}
 # swab-level data for B:
-#   season_day     days since the species' seasonal origin (size_bd_season/01: the start of the
+#   season_day     days since the species' seasonal origin (00g_season_origins.Rmd: the start of the
 #                  quietest stretch of its survey calendar), so a season does not wrap at new year
 #   event_n_swabs  sampling effort: swabs of the species in the swab's event (both stages). note
 #                  that co-sampled events are larger by construction (>= 5 of each stage)
 #   precip_d*      on log1p(mm), as 01's smds (precipitation is right-skewed)
-season_origins = read_csv(here("size_bd_season", "intermediates", "01_season_species_all.csv"),
+season_origins = read_csv(here("size_bd_contrast", "intermediates", "00g_season_origins.csv"),
                           show_col_types = FALSE) %>%
   select(taxon_capture, origin_doy)
 

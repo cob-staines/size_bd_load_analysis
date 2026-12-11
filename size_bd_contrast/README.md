@@ -4,8 +4,8 @@
 analysis: size_bd_contrast
 status: stage 1 fits (round 4 refits for the R3 change); analysis drafted; environment screen run; predictive model being planned
 replaces: size_bd_unified m11g (02/03/05; decided 2026-11-25, README "Relation to the unified model")
-uses_from_size_bd_unified: 01_model_data.Rmd (model data), phylo_tree.nwk, iucn_habitat_metrics.csv, site / species_bioclim.csv   # being removed: README "Decoupling" (decided 2026-12-11)
-uses_from_size_bd_season: 01_season_species_all.csv (origin_doy)   # being removed
+uses_from_size_bd_unified: 01_model_data.Rmd (model data, site table)   # being removed: README "Decoupling" (decided 2026-12-11)
+uses_from_size_bd_season: 03 consistency section only (phase 5)   # being removed
 uses_from_size_bd_gam: brms_data_gam_2026-11-15.RData   # being removed
 shared_inputs: "data/ (raw files), python/environmental_timeseries_pull/ (weather cache), RIBBiTR database"   # repo-level, allowed
 data: size_bd_unified/intermediates/bd_model_env_unified_2026-11-12.RData
@@ -869,6 +869,10 @@ species).
 | `contrast_model_functions.R` | data prep, formula and prior builders by tier (copied into the cluster script) | written |
 | `report_functions.R` | `f_draw_agg` (posterior summaries, pd, support) and model checks (`conv_check`, `loo_check`, `ppc_stage`); ported verbatim 2026-12-11 from `size_bd_unified/contrast_functions.R` and `size_bd_season/season_check_functions.R` | written |
 | `svl_stage_cutoffs.R` | subadult / adult stage rules and their references per species and data source; **source of truth** since 2026-12-11 (ported from `size_bd_unified/`, whose copy is frozen) | written |
+| `00c_site_climate.Rmd` | long-term site climate (CHELSA bioclim 1981-2010) and species-typical climate; ported 2026-12-11 from `size_bd_unified/site_bioclim.Rmd`; writes `00c_site_bioclim.csv`, `00c_species_bioclim.csv` | written, run |
+| `00d_phylogeny.Rmd` | maximum clade credibility tree (Jetz & Pyron 2018) pruned to the model species; ported 2026-12-11 from `size_bd_unified/03`; writes `00d_phylo_tree.nwk` | written, run |
+| `00e_species_habitat.qmd` | IUCN habitat breadth and aquatic index; ported 2026-12-11 from `size_bd_unified/04`; writes `inputs/iucn_habitat_metrics.csv` (tracked in git) only with `query_iucn = TRUE` | written, run |
+| `00g_season_origins.Rmd` | seasonal origin per species (middle of the longest sampling gap); ported 2026-12-11 from `size_bd_season/01`; writes `00g_season_origins.csv` | written, run |
 | `env_functions.R` | weather windows from the grid-cell cache, for the model data scripts (phase 3); ported verbatim 2026-12-11 from `size_bd_unified/` | written |
 | `02_contrast_modeling.qmd` | formula and priors by tier, prior validation, local timing, fit / load, model checks | written |
 | `r-brms-contained/size_bd_contrast_modeling.R` + `hpc/` | cluster fits, one job per array index (`hpc/submit_size_bd_contrast.sh` submits the four resource groups) | written |
@@ -884,7 +888,9 @@ species).
 | `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
 | `th_svl_sensitivity.Rmd` | SVL cutoff sensitivity, model-free (supplement): subadult - adult difference in raw prevalence (proportion and logit) and mean positive log load as the stage cutoff moves over 0.8-1.2 x the literature value, pooled and matched within population-years, bootstrap intervals; 28 contrast species (field-label species have no cutoff); writes `contrast_ths_a_svl_cutoff_agg.parquet`, `contrast_ths_b_svl_cutoff_table.csv` to the manuscript | written 2026-11-30, to run |
 
-Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`.
+Outputs: `intermediates/` (tables), `models/` (fits, not tracked), `figures/`. `inputs/`: inputs
+that are not regenerated on every run (an API query), tracked in git through a `.gitignore`
+exception.
 
 Upstream: `size_bd_unified/01_model_data.Rmd` (model data); GAM data from `size_bd_gam/00`-`01`
 (being removed: "Decoupling" below).
@@ -902,7 +908,7 @@ decoupling never forces a refit.
 | Phase | Ports | Status |
 |---|---|---|
 | 1 | helper code: `report_functions.R` (`f_draw_agg`, `conv_check`, `loo_check`, `ppc_stage`), `svl_stage_cutoffs.R`, `env_functions.R` | done 2026-12-11: functions identical to the originals (deparse); sources repointed in 02, 03, 04, 05, 06, 08, `th_svl_sensitivity` |
-| 2 | small inputs: phylogeny (tree chunk of `size_bd_unified/03`), IUCN habitat metrics (`size_bd_unified/04`, output frozen), site / species bioclim (`size_bd_unified/site_bioclim.Rmd`), season origins (`size_bd_season/01`) | to do |
+| 2 | small inputs: `00c_site_climate.Rmd`, `00d_phylogeny.Rmd`, `00e_species_habitat.qmd`, `00g_season_origins.Rmd` | done 2026-12-11: tree identical (Newick text, 37 tips), site / species bioclim byte-identical, season origins identical (34 species), IUCN re-query identical for every species except *S. multiplicata* (not in the current model data); readers repointed in 03, 04, 05, 08, 09 |
 | 3 | model data: `size_bd_unified/00_survey_data.Rmd` + `01_model_data.Rmd`, fixed output name, reproduction check against `bd_model_env_unified_2026-11-12.RData`; cluster `DATA_FILE` for future submissions only | to do |
 | 4 | GAM data: `size_bd_gam/00`-`01`, reproduction check against `brms_data_gam_2026-11-15.RData` | to do |
 | 5 | remove the m11g and seasonal-model consistency sections of `03`; run-order headers; this README | to do |
@@ -1231,11 +1237,14 @@ Dated one-liners; the reasoning is in the linked sections.
   run order", "Decoupling"). Decisions: (1) repo-level `data/`, the weather cache and the
   database stay shared inputs; (2) data pipelines are ported with a reproduction check, the
   existing model data kept as a frozen input if not reproducible (no refit); (3) IUCN habitat
-  metrics ported with their output frozen (API results change, token needed); (4) the m11g and
+  metrics ported; first planned as a frozen output, but a re-query reproduced the values, so the
+  output is instead one tracked file (`inputs/iucn_habitat_metrics.csv`; a later re-query shows
+  as a git diff) and the query runs only on request (token, rate limits); (4) the m11g and
   seasonal-model consistency sections of `03` are dropped (both models retired; the m11g
   agreement was checked when the contrast models replaced it); (5) `size_bd_contrast/
   svl_stage_cutoffs.R` is the source of truth for the stage rules, the `size_bd_unified` copy
-  frozen. Phase 1 (helper code) done the same day.
+  frozen. Phases 1 (helper code) and 2 (phylogeny, site climate, habitat, season origins) done
+  the same day.
 
 ## Open questions
 

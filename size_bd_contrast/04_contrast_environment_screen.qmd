@@ -23,12 +23,12 @@ What this can and cannot say:
   species-varying slopes keep it from setting the mean slope on its own.
 - **between-site climate from long-term normals**: the site mean of swab-date weather is
   "climate at sampling time" (a summer-only site looks warm), so between-site terms use CHELSA
-  bioclim 1981-2010 at site coordinates (`size_bd_unified/site_bioclim.Rmd`; added 2026-11-26):
+  bioclim 1981-2010 at site coordinates (`00c_site_climate.Rmd`; added 2026-11-26):
   annual mean temperature, temperature seasonality, annual precipitation, precipitation
   seasonality, centered within species. Their slopes rest on species with co-sampled events at
   several sites in different climates (mostly the data-rich *Rana*).
 
-Run order: `size_bd_unified/01_model_data.Rmd` (model data), `size_bd_unified/site_bioclim.Rmd`
+Run order: `size_bd_unified/01_model_data.Rmd` (model data), `00c_site_climate.Rmd`
 (site climate), `01_contrast_tiers.Rmd` (species table), then this script. Fits are small (hundreds of rows) and cached with `file =`.
 
 # Setup
@@ -54,8 +54,8 @@ source(here("size_bd_contrast", "report_functions.R"))
 
 set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 
-# long-term site climate (CHELSA bioclim 1981-2010; size_bd_unified/site_bioclim.Rmd)
-site_bioclim = read_csv(here("size_bd_unified", "intermediates", "site_bioclim.csv"),
+# long-term site climate (CHELSA bioclim 1981-2010; 00c_site_climate.Rmd)
+site_bioclim = read_csv(here("size_bd_contrast", "intermediates", "00c_site_bioclim.csv"),
                         col_types = cols(site = "c", kg_code_3 = "c"))
 
 # included species (01_contrast_tiers.Rmd)

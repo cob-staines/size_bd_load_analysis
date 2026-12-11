@@ -1,0 +1,79 @@
+---
+title: "00d_phylogeny"
+output: html_document
+---
+
+Purpose: the species phylogeny for the contrast workflow (03 species order, 05 phylogenetic
+covariance, 08 tree with traits, manuscript tree): one maximum clade credibility tree from the
+100 sampled posterior trees of Jetz & Pyron 2018, pruned to the species in the model data, with
+tips named by `taxon_capture`.
+
+Ported 2026-12-11 from the "Phylogenetic tree" chunk of
+`size_bd_unified/03_size_bd_unified_analysis.qmd` (decoupling, README "Decoupling", phase 2).
+The method is unchanged; only the tree-building steps were kept (the alignment previews,
+covariance heatmap and m11g contrast joins of the original chunk are not used downstream).
+
+Source trees: https://datadryad.org/dataset/doi:10.5061/dryad.cc3n6j5, 100 trees for these
+species from the tree pruner, in `data/tree-pruner-24db8a87-ec70-4602-967c-0753257fd63d/`.
+
+Run order: the model data (until phase 3: `size_bd_unified/01_model_data.Rmd`), then this
+script. Writes `intermediates/00d_phylo_tree.nwk`.
+
+# Setup
+```{r}
+librarian::shelf(tidyverse, here, ape, phangorn)
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
+
+# model data (brms_data): the species list. read from size_bd_unified until phase 3 ports the
+# model data here
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+
+```
+
+# Tree
+```{r}
+jp_all = read.nexus(file = here("data", "tree-pruner-24db8a87-ec70-4602-967c-0753257fd63d", "output.nex"))
+
+# maximum clade credibility tree: a single sampled tree, so it stays binary and ultrametric.
+# (consensus.edges averaged edge lengths per split, giving root-to-tip depths of 112-287)
+jp_raw = phangorn::maxCladeCred(jp_all)
+
+# taxon_capture -> the tree's species name (genus_species, title case). the tree uses older
+# names for some species
+species_list_j = brms_data %>%
+  distinct(taxon_capture) %>%
+  mutate(sn = str_to_title(taxon_capture),
+         jp_sn = recode_values(sn,
+                               "Lithobates_warszewitschii" ~ "Rana_warszewitschii",
+                               "Lithobates_blairi" ~ "Rana_blairi",
+                               "Lithobates_chiricahuensis" ~ "Rana_chiricahuensis",
+                               "Lithobates_palustris" ~ "Rana_palustris",
+                               "Lithobates_sphenocephalus" ~ "Rana_sphenocephala",
+                               "Boana_faber" ~ "Hypsiboas_faber",
+                               default = sn))
+
+# species of the model data missing from the tree (expected: none)
+setdiff(species_list_j$jp_sn, jp_raw$tip.label)
+
+# prune to the species list, then rename the tips to taxon_capture
+jp_pruned = keep.tip(jp_raw, species_list_j$jp_sn)
+jp_pruned$tip.label = tibble(jp_sn = jp_pruned$tip.label) %>%
+  left_join(species_list_j, by = "jp_sn") %>%
+  pull(taxon_capture)
+
+# checks: binary and ultrametric (a maximum clade credibility tree is one sampled tree)
+is.binary(jp_pruned)
+is.ultrametric(jp_pruned)
+Ntip(jp_pruned)
+
+plot(ladderize(jp_pruned), cex = 0.7)
+
+```
+
+# Export
+```{r}
+write.tree(jp_pruned, file = file.path(intermediates_dir, "00d_phylo_tree.nwk"))
+
+```

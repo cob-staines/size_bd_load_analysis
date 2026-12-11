@@ -86,7 +86,7 @@ responses_sc = bind_rows(
 # age at metamorphosis: species notes (D direct, R < 2 months, M 2-12 months, E > 12 months;
 # codings for r. catesbeiana, r. clamitans and h. phyllodes fixed 2026-11-26). the first data row
 # of the notes file holds the code legend, so rows without a species are dropped
-habitat = read_csv(here("size_bd_unified", "intermediates", "iucn_habitat_metrics.csv"),
+habitat = read_csv(here("size_bd_contrast", "inputs", "iucn_habitat_metrics.csv"),
                    show_col_types = FALSE) %>%
   select(taxon_capture, habitat_breadth, aquatic_index)
 
@@ -121,7 +121,7 @@ round(cor(traits %>% transmute(log_hb_z, aquatic_z, extended_larval)), 2)
 
 # phylogenetic correlation matrix (diag = 1, so the phylogenetic sd is on the same scale as
 # sigma and their ratio reads as a phylogenetic signal), pruned to the species modeled
-phylo_tree = read.tree(here("size_bd_unified", "intermediates", "phylo_tree.nwk"))
+phylo_tree = read.tree(here("size_bd_contrast", "intermediates", "00d_phylo_tree.nwk"))
 setdiff(traits$taxon_capture, phylo_tree$tip.label)   # expected: none
 phylo_tree = keep.tip(phylo_tree, traits$taxon_capture)
 A = vcv.phylo(phylo_tree, corr = TRUE)

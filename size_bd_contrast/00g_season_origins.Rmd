@@ -1,0 +1,112 @@
+---
+title: "00g_season_origins"
+output: html_document
+---
+
+Purpose: a seasonal origin per species, so a "day of season" axis is continuous within each
+species' sampled season (used by `03` event and season plots, `08` season tracks, `09`). Day of
+year breaks at 1 January, which cuts the Panamanian dry season (about December - April) in two.
+Placing the origin in the middle of each species' longest sampling gap fixes this for any
+species; for temperate species the gap is winter, so their axis is barely changed.
+
+Ported 2026-12-11 from `size_bd_season/01_season_screen.Rmd` ("Coverage parameters", "Seasonal
+origin" and the species list of "Coverage table"; decoupling, README "Decoupling", phase 2). The
+method is unchanged, including the species list (>= 20 swabs of each stage): species outside it
+get no origin, and the readers fall back to day 1 for them, as before. The seasonal screen and
+coverage classes of the original are not used by the contrast workflow and are not ported.
+
+Run order: the model data (until phase 3: `size_bd_unified/01_model_data.Rmd`), then this
+script. Writes `intermediates/00g_season_origins.csv` (`taxon_capture`, `origin_week`,
+`origin_doy`).
+
+# Setup
+```{r}
+librarian::shelf(tidyverse, here)
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
+
+# model data (brms_data, subadults and adults): read from size_bd_unified until phase 3 ports the
+# model data here
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+
+# week of the year (1-52; days 358-366 fold into week 52)
+season_data = brms_data %>%
+  mutate(doy = yday(date),
+         week = pmin(ceiling(doy / 7), 52))
+
+```
+
+# Parameters
+```{r}
+# species with at least min_n_stage swabs of each life stage get an origin (the original's
+# species list for the all-species season model; the contrast inclusion rule is the same)
+min_n_stage = 20
+
+# a week counts as "sampled" (for finding the seasonal gap) with >= min_n_gap swabs of either
+# stage combined, so a single stray swab does not split a gap
+min_n_gap = 5
+
+```
+
+# Seasonal origin
+```{r}
+# origin week = middle of the longest circular run of unsampled weeks. "circular" because a
+# gap can wrap through the new year (e.g. a temperate winter gap spans weeks 45 - 10).
+# species sampled in every week (year-round) have no gap; for them the origin is the middle of
+# the 4-week window with the fewest swabs.
+find_origin_week = function(weekly_n) {
+  # weekly_n: swab counts for weeks 1-52 (zeros included)
+  sampled = weekly_n >= min_n_gap
+
+  if (all(sampled)) {
+    # rolling 4-week sum, wrapping around the year; origin at the window's 2nd-3rd week
+    roll = vapply(1:52, function(w) sum(weekly_n[((w - 1):(w + 2)) %% 52 + 1]), numeric(1))
+    return(((which.min(roll) + 1) - 1) %% 52 + 1)
+  }
+
+  # rotate the year to start at a sampled week, so no gap wraps past the end of the vector,
+  # then find the longest run of unsampled weeks with rle() (run-length encoding)
+  start = which(sampled)[1]
+  idx = c(start:52, seq_len(start - 1))
+  runs = rle(sampled[idx])
+  run_end = cumsum(runs$lengths)
+  run_start = run_end - runs$lengths + 1
+  gaps = which(!runs$values)
+  longest = gaps[which.max(runs$lengths[gaps])]
+  idx[floor((run_start[longest] + run_end[longest]) / 2)]
+}
+
+weekly_all = season_data %>%
+  count(taxon_capture, life_stage_simple, week) %>%
+  complete(taxon_capture, life_stage_simple, week = 1:52, fill = list(n = 0))
+
+season_origin = weekly_all %>%
+  group_by(taxon_capture, week) %>%
+  summarise(n = sum(n), .groups = "drop") %>%
+  arrange(taxon_capture, week) %>%
+  group_by(taxon_capture) %>%
+  summarise(origin_week = find_origin_week(n), .groups = "drop") %>%
+  mutate(origin_doy = origin_week * 7 - 3)   # mid-week day of year
+
+# species list: >= min_n_stage swabs of each stage
+included = season_data %>%
+  group_by(taxon_capture) %>%
+  summarise(n_adult = sum(life_stage_simple == "adult"),
+            n_subadult = sum(life_stage_simple == "subadult"),
+            .groups = "drop") %>%
+  filter(n_adult >= min_n_stage, n_subadult >= min_n_stage)
+
+season_origins = season_origin %>%
+  semi_join(included, by = "taxon_capture") %>%
+  arrange(taxon_capture)
+
+season_origins
+
+```
+
+# Export
+```{r}
+write_csv(season_origins, file.path(intermediates_dir, "00g_season_origins.csv"))
+
+```

@@ -1,0 +1,183 @@
+---
+title: "00e_species_habitat"
+format: html
+---
+
+Purpose: species habitat traits for the predictive model (`05`) and the context descriptives
+(`08`): from each species' most recent IUCN Red List assessment, the major habitats (IUCN Habitat
+Classification Scheme 3.1, suitable, codes 1-13), summarised as **habitat breadth** (number of
+habitats) and **aquatic index** (share that are wetlands, code 5).
+
+Ported 2026-12-11 from `size_bd_unified/04_species_natural_hx.qmd` (decoupling, README
+"Decoupling", phase 2). Method unchanged; the species list comes from the current model data
+(`bd_model_env_unified_2026-11-12`) instead of the older `..._2026-09-23` file the original read.
+A re-query on 2026-12-11 reproduced the original output (2026-11-16) exactly for every species,
+except *Spea multiplicata* (in the older model data only; not a contrast species). The Greenberg
+et al. 2017 section of the original is not used downstream and is not ported.
+
+Output: `inputs/iucn_habitat_metrics.csv`, **tracked in git** (an exception in `.gitignore`), and
+read by `05` and `08`. IUCN assessments are revised over time, so a re-query can change the
+traits: it runs only with `query_iucn = TRUE` (it also needs the API token), prints what changed,
+and any change shows as a git diff of the file, to be reviewed (and logged) before committing.
+
+Run order: the model data (until phase 3: `size_bd_unified/01_model_data.Rmd`), then this script.
+Needs the environment variable `iucn_token` (IUCN Red List API v4) only when re-querying.
+
+# Setup
+```{r}
+librarian::shelf(tidyverse, here, IUCN-UK/iucnredlist, rio, janitor)
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+dir.create(intermediates_dir, recursive = TRUE, showWarnings = FALSE)
+habitat_file = here("size_bd_contrast", "inputs", "iucn_habitat_metrics.csv")
+
+# FALSE (default): read the tracked file only. TRUE: query the IUCN API again and overwrite the
+# tracked file (review the printed changes and the git diff before committing)
+query_iucn = FALSE
+
+```
+
+# Current habitat traits (used downstream)
+```{r}
+habitat_current = read_csv(habitat_file, show_col_types = FALSE)
+habitat_current
+
+```
+
+# Species list
+```{r}
+#| eval: !expr query_iucn
+
+# model data (brms_data): read from size_bd_unified until phase 3 ports the model data here
+load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.RData"))
+
+species_list = brms_data %>%
+  group_by(taxon_capture) %>%
+  summarize(kg_1_breadth = n_distinct(kg_code_1),
+            kg_2_breadth = n_distinct(kg_code_2),
+            kg_3_breadth = n_distinct(kg_code_3)) %>%
+  mutate(sn = str_to_sentence(gsub("_", " ", taxon_capture)),
+         sn = recode_values(taxon_capture,
+                               "hyla_cinerea" ~ "Dryophytes cinereus",
+                               "hyla_versicolor" ~ "Dryophytes versicolor",
+                               "rana_catesbeiana" ~ "Aquarana catesbeianus",
+                               "rana_clamitans" ~ "Aquarana clamitans",
+                               "rana_pipiens" ~ "Lithobates pipiens",
+                               "rana_sylvatica" ~ "Lithobates sylvaticus",
+                            default = sn
+         ),
+         genus = str_split_fixed(sn, " ", 2)[,1],
+         species = str_split_fixed(sn, " ", 2)[,2]) %>%
+  arrange(sn)
+
+```
+
+# Query IUCN
+```{r}
+#| eval: !expr query_iucn
+
+api = init_api(Sys.getenv("iucn_token"))
+
+iucn_assessment = assessments_by_name(api, genus = species_list$genus[1], species = species_list$species[1]) %>%
+    mutate(genus_q = species_list$genus[1],
+           species_q = species_list$species[1]) %>%
+    filter(FALSE) %>%
+    select(genus_q,
+           species_q,
+           everything())
+
+cat("\tLooking up species IDs\n")
+  pb = txtProgressBar(min = 1, max = nrow(species_list), style = 3)
+  for (ii in 1:nrow(species_list)) {
+    ii_genus = species_list$genus[ii]
+    ii_species = species_list$species[ii]
+    setTxtProgressBar(pb, ii)
+
+    # pull data
+    new_row <- tryCatch({
+      assessments_by_name(api, genus = ii_genus, species = ii_species) %>%
+        mutate(genus_q = ii_genus,
+               species_q = ii_species) %>%
+        slice_max(order_by = year_published, n = 1)
+    }, error = function(e) {
+      # fail silently
+      NULL
+    })
+
+    # bind
+    if (!is.null(new_row) && nrow(new_row) > 0) {
+      iucn_assessment = bind_rows(iucn_assessment, new_row)
+    }
+    # sleep to avoid rate limiting
+    Sys.sleep(0.5)
+  }
+  close(pb)
+  
+  
+iucn_assessment_clean = iucn_assessment %>%
+  distinct()
+
+species_missing = species_list %>%
+  anti_join(iucn_assessment_clean, by = c("genus" = "genus_q", "species" = "species_q"))
+# fetch assessment data
+cat("\tQuerying local taxa occurences\n")
+iucn_assessment_data = assessment_data_many(api,
+                                            iucn_assessment_clean$assessment_id,
+                                            wait_time = 0.5)
+
+habitats = tibble()
+for (ii in 1:nrow(iucn_assessment_clean)) {
+  temp = iucn_assessment_data[[ii]]$habitats %>%
+    mutate(genus_q = iucn_assessment_clean$genus_q[ii],
+           species_q = iucn_assessment_clean$species_q[ii],
+           pop_trend = iucn_assessment_data[[ii]]$population_trend$description[1],
+           redlist_category = iucn_assessment_data[[ii]]$red_list_category$description[1],
+           redlist_code = iucn_assessment_data[[ii]]$red_list_category$code[1])
+  
+  habitats = bind_rows(habitats,
+                       temp)
+}
+
+habitats_clean = habitats %>%
+  select(genus_q,
+         species_q,
+         redlist_code,
+         everything()) %>%
+  mutate(code_base = as.integer(gsub("_\\d+", "", code))) %>%
+  filter(suitability == "Suitable",
+         code_base <= 13) %>%
+  mutate(aquatic = (code_base %in% c(5))) %>%
+  arrange(genus_q,
+          species_q,
+          code)
+
+habitats_agg = habitats_clean %>%
+  group_by(genus_q,
+           species_q) %>%
+  summarize(habitat_breadth = n(),
+            aquatic_index = sum(aquatic) / n(),
+            .groups = "drop") %>%
+  right_join(species_list, by = c("species_q" = "species", "genus_q" = "genus")) %>%
+  select(taxon_capture,
+         habitat_breadth,
+         aquatic_index) %>%
+  mutate(development_stage = case_when(
+    taxon_capture %in% c("colostethus_panamansis",
+                         "craugastor_crassidigitus",
+                         "craugastor_fitzingeri",
+                         "ischnocnema_henselii") ~ "direct",
+    .default = "larval"
+  )) %>%
+  left_join(species_list %>%
+              select(taxon_capture, kg_3_breadth), by = "taxon_capture")
+
+# what changes against the current file (habitat_breadth and aquatic_index are used downstream)
+habitats_agg %>%
+  select(taxon_capture, habitat_breadth_new = habitat_breadth, aquatic_index_new = aquatic_index) %>%
+  full_join(habitat_current %>% select(taxon_capture, habitat_breadth, aquatic_index), by = "taxon_capture") %>%
+  filter(!(habitat_breadth_new %in% habitat_breadth) | !(aquatic_index_new %in% aquatic_index) |
+           is.na(habitat_breadth_new) != is.na(habitat_breadth))
+
+write_csv(habitats_agg, habitat_file)
+
+```

@@ -20,3 +20,6 @@ python/environmental_timeseries_pull/chirts_era5/
 .positai
 python/environmental_timeseries_pull/env_cache/
 __pycache__/
+
+# size_bd_contrast inputs that are not regenerated on every run (README "Decoupling")
+!size_bd_contrast/inputs/*.csv
