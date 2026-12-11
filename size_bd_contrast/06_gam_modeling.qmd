@@ -24,10 +24,10 @@ In short:
   (Q2-Q4)
 - **no climate terms**: the event intercepts absorb weather shared by all animals in an event
 - **species**: the 14 species with >= 100 swabs of each stage (adult, subadult) in the stage 1
-  data. A post-hoc description of the existing GAM data set (`size_bd_gam/00`, chosen by hand
+  data. A post-hoc description of the existing GAM data set (`size_bd_gam/00`, now `00f1_gam_survey_data.Rmd`; chosen by hand
   for SVL coverage): every species in it has >= 130, every other stage 1 species <= 97
   (*A. americanus*). Other species can be added by name if the discussion needs them (with data
-  prep in `size_bd_gam/00`), labeled as below the cutoff
+  prep in `00f1_gam_survey_data.Rmd`), labeled as below the cutoff
 - **how informed a curve is** follows stage 1: comparisons between events are down-weighted by
   the event intercepts, not discarded (random, not fixed, effects), so a species' curve is about
   as informed as its stage 1 contrast, with the same caveats (tier, time-segregated flag). These
@@ -60,10 +60,11 @@ set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 # Data
 
 ```{r}
-# GAM data (size_bd_gam/00-01): stage 1 sources and populations, plus metamorphs and SVL bounds
+# GAM data (00f1_gam_survey_data.Rmd, 00f2_gam_model_data.Rmd; frozen 2026-11-15 copy of the
+# original output, see the 00f2 header): stage 1 sources and populations, plus metamorphs and SVL bounds
 # per species. life_stage_simple is metamorph / subadult / adult; is_not_metamorph = 1 for
 # subadults and adults. the climate columns in it are not used.
-load(here("size_bd_gam", "intermediates", "brms_data_gam_2026-11-15.RData"))
+load(here("size_bd_contrast", "intermediates", "00f2_gam_data_2026-11-15.RData"))
 gam_data_raw = brms_data
 rm(brms_data)
 
@@ -88,7 +89,7 @@ gam_species = stage1_species %>%
   sort()
 
 # every selected species must be in the GAM data (a species added to the cutoff needs data prep
-# in size_bd_gam/00 first)
+# in 00f1_gam_survey_data.Rmd first)
 missing_gam = setdiff(gam_species, unique(gam_data_raw$taxon_capture))
 if (length(missing_gam) > 0) stop("Not in the GAM data: ", paste(missing_gam, collapse = ", "))
 
