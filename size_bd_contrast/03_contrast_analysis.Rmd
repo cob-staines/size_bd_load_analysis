@@ -46,6 +46,16 @@ What each summary means:
   scale of the mean: sd 0.4 around a mean of 1 is consistent, around a mean of 0.1 it is not.
 - **variance shares** (Q5): sd^2 of a level / the sum over modeled levels. Comparable only between
   species with the same tier.
+- **practical relevance (ROPE)** (README "Definitions"; decided 2026-12-11): each mean contrast
+  against a region of practical equivalence around 0, on the contrast's own (ratio) scale. Load:
+  +/- 0.52 (0.5 x the swab-to-swab replicate sd of 0.45 log10; fold 0.60-1.68). Prevalence:
+  +/- 0.18 log odds ratio (odds ratio 0.84-1.20; a convention); +/- 5 percentage points at a
+  typical site kept as a secondary reading (`rope_label_pp`). From the share
+  of draws below, inside and above the rope: **strong** / **weak** support for a meaningful
+  difference (95% / 50% interval beyond the rope edge), **negligible** (95% interval inside the
+  rope), **unresolved** otherwise. Labels also at the sensitivity widths (load 0.25 x / 1.0 x the
+  replicate sd, prevalence 0.09 / 0.36 log OR). pd and the 0-based support labels stay alongside: they
+  answer "is the sign known?", the rope answers "is the difference big enough to matter?".
 - **stage levels**: each stage's prevalence (%) or median load among positives at a typical site,
   year and event: what the contrast is a difference of. Within-species context only (labs
   differ).
@@ -472,6 +482,80 @@ typical_agg = species_draws %>%
   mutate(typical_effect_unit = if_else(part == "prevalence", "percentage points", "fold"),
          level_unit = if_else(part == "prevalence", "% prevalence", "median load among positives"))
 
+# ---- practical relevance: ROPE (README "Definitions", decided 2026-12-11) ----
+# a region of practical equivalence (rope) around 0: differences inside it are taken as too small
+# to matter. the values live here, not in contrast_data_functions.R, because the cluster fits never
+# use them (that file is copied verbatim into the cluster script).
+# both parts on the mean contrast itself, i.e. on a relative (ratio) scale:
+#   load: ln fold difference among positives. half-width = 0.5 x the swab-to-swab replicate sd
+#     (0.45 log10, flat above 100 copies per swab), converted from log10 to ln:
+#     0.5 * 0.45 * log(10) = 0.518, i.e. fold 0.60-1.68
+#   prevalence: log odds ratio of detection. half-width 0.18 (odds ratio 0.84-1.20; Kruschke's
+#     default: a standardized difference of 0.1 on the logistic scale, 0.1 * pi / sqrt(3)). a
+#     convention, not a measurement. on the odds scale because susceptibility acts on the
+#     per-animal odds, the odds ratio is less tied to lab differences in absolute prevalence, and it
+#     puts both parts on a relative scale. (first set at +/- 5 percentage points; switched after
+#     those labels were seen, for the framing above, not the labels: decision log 2026-12-11. the
+#     pp reading is kept as a secondary column, rope_label_pp)
+# sensitivity widths: load 0.25 x and 1.0 x the replicate sd; prevalence 0.09 and 0.36 (half and
+# double)
+replicate_sd_log10 = 0.45
+rope_widths = tribble(
+  ~part,        ~rope_width, ~rope_scale, ~rope_r,
+  "load",       "main",      "contrast",  0.50 * replicate_sd_log10 * log(10),
+  "load",       "narrow",    "contrast",  0.25 * replicate_sd_log10 * log(10),
+  "load",       "wide",      "contrast",  1.00 * replicate_sd_log10 * log(10),
+  "prevalence", "main",      "contrast",  0.18,
+  "prevalence", "narrow",    "contrast",  0.09,
+  "prevalence", "wide",      "contrast",  0.36,
+  # secondary reading: absolute difference in detection at a typical site, +/- 5 percentage points
+  "prevalence", "pp",        "pp",        5)
+
+# labels from the shares of draws below -r, inside, and above r (mutually exclusive). the cutoffs
+# are those of the 0-based support labels (f_draw_agg), moved from 0 to the rope edges:
+#   strong     95% interval entirely beyond r on one side   <=> share beyond r > 0.975
+#   weak       50% interval beyond r                        <=> share beyond r > 0.75
+#   negligible 95% interval inside the rope                 <=> both tail shares < 0.025
+#   unresolved otherwise: the data cannot rule out a meaningful difference (NOT "negligible")
+rope_levels = c("strong: subadults higher", "weak: subadults higher", "negligible", "unresolved",
+                "weak: adults higher", "strong: adults higher")
+rope_classify = function(p_below, p_above) {
+  case_when(p_above > 0.975 ~ "strong: subadults higher",
+            p_below > 0.975 ~ "strong: adults higher",
+            p_above > 0.75 ~ "weak: subadults higher",
+            p_below > 0.75 ~ "weak: adults higher",
+            p_below < 0.025 & p_above < 0.025 ~ "negligible",
+            .default = "unresolved")
+}
+
+# shares and labels at every width, all draws. the value compared with the rope: the mean contrast
+# (log odds ratio / ln fold), or for the pp reading the percentage-point difference at a typical
+# site (typical_effect; positive = subadults more often positive)
+rope_all = species_draws %>%
+  inner_join(rope_widths, by = "part", relationship = "many-to-many") %>%
+  mutate(rope_value = if_else(rope_scale == "pp", typical_effect, contrast)) %>%
+  group_by(job, part, rope_width, rope_r) %>%
+  summarise(p_below = mean(rope_value < -rope_r),
+            p_inside = mean(abs(rope_value) <= rope_r),
+            p_above = mean(rope_value > rope_r),
+            .groups = "drop") %>%
+  mutate(rope_label = factor(rope_classify(p_below, p_above), levels = rope_levels))
+
+# one row per job x part: main-width shares and label, labels at the sensitivity widths (and the
+# pp reading, prevalence only), and the rope edges on the contrast scale for plots (one width per
+# part, the same for every species)
+rope_agg = rope_all %>%
+  filter(rope_width == "main") %>%
+  transmute(job, part, rope_r, rope_p_below = p_below, rope_p_inside = p_inside,
+            rope_p_above = p_above, rope_label,
+            rope_lower = -rope_r, rope_upper = rope_r) %>%
+  left_join(rope_all %>%
+              filter(rope_width != "main") %>%
+              select(job, part, rope_width, rope_label) %>%
+              pivot_wider(names_from = rope_width, values_from = rope_label,
+                          names_glue = "rope_label_{rope_width}"),
+            by = c("job", "part"))
+
 # ---- contrast sds, contraction, sign consistency, shares, correlations (Q2-Q5) ----
 # exponential(2) prior on each contrast sd: variance 1 / rate^2 = 0.25
 prior_sd_var = 1 / 2^2
@@ -568,6 +652,7 @@ count(filter(level_summary, level != "all"), sd_label)
 species_summary = job_info %>%
   inner_join(contrast_agg, by = "job") %>%
   left_join(typical_agg, by = c("job", "part")) %>%
+  left_join(rope_agg, by = c("job", "part")) %>%
   # per part: tier, why it is D (if so), and one caveat label for plots and tables. a
   # between-population part is always D; time-segregated is the one caveat flag (any tier,
   # including D for few co-sampled sites; flag_time_segregated comes from 01's job table)
@@ -645,7 +730,11 @@ plot_main = species_summary %>%
   mutate(species = factor(species_label(taxon_capture), levels = rev(species_levels)),
          part = factor(part, levels = c("prevalence", "load")))
 
+# grey bar behind each species = the rope on the contrast scale (rope_lower / rope_upper; one width
+# per part)
 p_mean = ggplot(plot_main, aes(y = species, color = tier, shape = flag)) +
+  geom_linerange(aes(xmin = rope_lower, xmax = rope_upper), color = "grey88", linewidth = 4,
+                 na.rm = TRUE) +
   geom_vline(xintercept = 0, color = "grey60") +
   geom_linerange(aes(xmin = contrast_lower_95, xmax = contrast_upper_95), linewidth = 0.4) +
   geom_linerange(aes(xmin = contrast_lower_50, xmax = contrast_upper_50), linewidth = 1.2) +
@@ -656,7 +745,7 @@ p_mean = ggplot(plot_main, aes(y = species, color = tier, shape = flag)) +
   facet_wrap(~ part, scales = "free_x",
              labeller = labeller(part = c(prevalence = "prevalence (logit)", load = "load among positives (log)"))) +
   labs(x = "subadult - adult contrast (median, 50 / 95% intervals)", y = NULL,
-       subtitle = "positive = subadults higher; faded points = convergence flag") +
+       subtitle = "positive = subadults higher; faded points = convergence flag; grey bar = rope (practical relevance)") +
   theme_classic() +
   theme(axis.text.y = element_text(face = "italic"), legend.position = "bottom")
 
@@ -686,10 +775,41 @@ plot_main %>%
                                  level_subadult_upper_95),
             level_unit,
             pd = round(contrast_pd, 3), support = contrast_support,
+            # practical relevance (rope): main label, then the labels at the narrow / wide widths
+            rope = rope_label, rope_narrow = rope_label_narrow, rope_wide = rope_label_wide,
+            rope_pp = rope_label_pp,
             # stage sampling conditions: how far this mean contrast leans toward a "realized"
             # contrast (large |smd| and few swabs in co-sampled events; see the top of the script)
             across(any_of(c(smd_temp = "smd_temp_pop", smd_precip = "smd_precip_pop")), ~ round(.x, 2)),
             across(any_of(c(pct_swabs_co_event = "pct_swabs_in_co_event"))))
+
+```
+
+## Practical relevance (ROPE) and its sensitivity
+```{r}
+# how many mean contrasts fall in each rope label, per part (main fits, main width)
+plot_main %>%
+  count(part, rope_label, .drop = FALSE)
+
+# sensitivity: the label at the narrow / main / wide rope (load 0.25 / 0.5 / 1.0 x the replicate
+# sd; prevalence 0.09 / 0.18 / 0.36 log OR), and for prevalence the secondary +/- 5 pp reading
+# (absolute difference at a typical site; differs from the odds reading mainly where prevalence
+# is low, e.g. a large odds ratio that is few percentage points). a wider rope moves labels toward "negligible" (fewer
+# meaningful), a narrower one toward "meaningful" and "unresolved". rows where the label changes
+# are the contrasts near a rope edge: report those with their interval, not the label alone
+(rope_sensitivity = plot_main %>%
+  arrange(part, species) %>%
+  transmute(species, part, tier,
+            contrast = fmt_ci(contrast_median, contrast_lower_95, contrast_upper_95),
+            typical_effect = paste(fmt_ci(typical_effect_median, typical_effect_lower_95,
+                                          typical_effect_upper_95, 1), typical_effect_unit),
+            p_below = round(rope_p_below, 3), p_inside = round(rope_p_inside, 3),
+            p_above = round(rope_p_above, 3),
+            rope_narrow = rope_label_narrow, rope = rope_label, rope_wide = rope_label_wide,
+            rope_pp = rope_label_pp,
+            label_changes = rope_label_narrow != rope_label | rope_label_wide != rope_label))
+
+rope_sensitivity %>% count(part, label_changes)
 
 ```
 
@@ -709,12 +829,45 @@ plot_main %>%
 # convergence flag, as elsewhere.
 effect_wide = species_summary %>%
   filter(variant == "main") %>%
-  select(taxon_capture, fit_ok, part, contrast_median, contrast_net_effect) %>%
-  pivot_wider(names_from = part, values_from = c(contrast_median, contrast_net_effect)) %>%
+  select(taxon_capture, fit_ok, part, tier, contrast_median, contrast_lower_50, contrast_upper_50,
+         contrast_net_effect, rope_label) %>%
+  pivot_wider(names_from = part,
+              values_from = c(tier, contrast_median, contrast_lower_50, contrast_upper_50,
+                              contrast_net_effect, rope_label)) %>%
   filter(!is.na(contrast_median_prevalence), !is.na(contrast_median_load)) %>%
-  mutate(species = species_label(taxon_capture))
+  mutate(species = species_label(taxon_capture),
+         # open symbols: either part rests on between-population comparison only (tier D), as in
+         # the manuscript scatters
+         any_tier_d = tier_prevalence == "D" | tier_load == "D")
 
-# net effect scatter
+# joint practical-relevance group for the median effect scatter: one colour from the two rope
+# labels (prevalence, load). "meaningful" = strong or weak support beyond the rope; direction from
+# the label. exhaustive: if neither part is meaningful, either at least one is negligible or both
+# are unresolved
+rope_direction = function(label) {
+  case_when(str_detect(label, "subadults higher") ~ 1, str_detect(label, "adults higher") ~ -1,
+            .default = 0)
+}
+rope_group_levels = c("meaningful in both, same direction", "meaningful in both, opposite directions",
+                      "meaningful in detection only", "meaningful in load only",
+                      "negligible in at least one, neither meaningful", "unresolved in both")
+rope_group_colors = setNames(c("#08519C", "#D94801", "#6BAED6", "#41AB5D", "#756BB1", "#BDBDBD"),
+                             rope_group_levels)
+effect_wide = effect_wide %>%
+  mutate(dir_prev = rope_direction(as.character(rope_label_prevalence)),
+         dir_load = rope_direction(as.character(rope_label_load)),
+         rope_group = case_when(
+           dir_prev != 0 & dir_load != 0 & dir_prev == dir_load ~ rope_group_levels[1],
+           dir_prev != 0 & dir_load != 0 ~ rope_group_levels[2],
+           dir_prev != 0 ~ rope_group_levels[3],
+           dir_load != 0 ~ rope_group_levels[4],
+           rope_label_prevalence == "negligible" | rope_label_load == "negligible" ~ rope_group_levels[5],
+           .default = rope_group_levels[6]),
+         rope_group = factor(rope_group, levels = rope_group_levels))
+
+# net effect scatter: certainty of direction only (0-based), not practical relevance. a rope
+# version of this axis (P(above r) - P(below r)) is not drawn: it is ~0 both for a negligible
+# contrast (all draws inside) and for an unresolved one split between the tails
 p_net_effect_scatter = ggplot(effect_wide, aes(x = contrast_net_effect_prevalence,
                                                y = contrast_net_effect_load)) +
   geom_vline(xintercept = 0, color = "#aaa") +
@@ -725,19 +878,41 @@ p_net_effect_scatter = ggplot(effect_wide, aes(x = contrast_net_effect_prevalenc
   coord_cartesian(xlim = c(-1, 1), ylim = c(-1, 1)) +
   theme_minimal() +
   labs(title = "Net Subadult Effect (Subadult - Adult), contrast models",
+       subtitle = "certainty of direction (0-based), not practical relevance",
        x = "Net contrast of log odds of Bd detection\n(subadult - adult) [-]",
        y = "Net contrast of log Bd load density\n(subadult - adult) [-]")
 
-# median effect scatter
+# median effect scatter, coloured by the joint rope group. grey stripes = the ropes (horizontal:
+# load, vertical: prevalence; both one width for all species), so the central square is
+# "negligible in both" territory. thin crosshairs = 50% intervals (set show_crosshairs = FALSE if
+# they clutter)
+show_crosshairs = TRUE
+rope_load_r = rope_widths$rope_r[rope_widths$part == "load" & rope_widths$rope_width == "main"]
+rope_prev_r = rope_widths$rope_r[rope_widths$part == "prevalence" & rope_widths$rope_width == "main"]
 p_median_effect_scatter = ggplot(effect_wide, aes(x = contrast_median_prevalence,
-                                                  y = contrast_median_load)) +
+                                                  y = contrast_median_load,
+                                                  color = rope_group)) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = -rope_load_r, ymax = rope_load_r,
+           fill = "grey92") +
+  annotate("rect", xmin = -rope_prev_r, xmax = rope_prev_r, ymin = -Inf, ymax = Inf,
+           fill = "grey92") +
   geom_vline(xintercept = 0, color = "#aaa") +
   geom_hline(yintercept = 0, color = "#aaa") +
-  geom_point(aes(alpha = fit_ok)) +
-  geom_text_repel(aes(label = species), color = "#888", fontface = "italic") +
+  {if (show_crosshairs) list(
+    geom_linerange(aes(xmin = contrast_lower_50_prevalence, xmax = contrast_upper_50_prevalence),
+                   alpha = 0.5, linewidth = 0.4),
+    geom_linerange(aes(ymin = contrast_lower_50_load, ymax = contrast_upper_50_load),
+                   alpha = 0.5, linewidth = 0.4))} +
+  geom_point(aes(alpha = fit_ok, shape = any_tier_d), size = 2.2, fill = "white", stroke = 1) +
+  geom_text_repel(aes(label = species), color = "#888", fontface = "italic", size = 3) +
+  scale_color_manual(values = rope_group_colors, drop = TRUE, name = "Practical relevance") +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 21),
+                     labels = c(`FALSE` = "within-site comparison", `TRUE` = "between-population only (tier D)"),
+                     name = "Contrast") +
   scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.35), guide = "none") +
   theme_minimal() +
   labs(title = "Median Subadult Effect (Subadult - Adult), contrast models",
+       subtitle = "grey stripes = ropes (load horizontal, prevalence vertical); colour = rope labels of both parts",
        x = "Median contrast of log odds of Bd detection\n(subadult - adult) [-]",
        y = "Median contrast of log Bd load density\n(subadult - adult) [-]")
 
@@ -2130,7 +2305,7 @@ if (length(missing_tips) > 0) warning("species not in the tree: ", paste(missing
 ```{r}
 # for stage 2:
 #   species_summary  one row per job x part: mean contrast (f_draw_agg columns), typical-site
-#                    effect, per-level sd / contraction / sign consistency / share / correlation
+#                    effect, rope shares / label / sensitivity labels / display edges (rope_*), per-level sd / contraction / sign consistency / share / correlation
 #                    (level_summary also carries prior_cjs, sd_narrowed and sd_label),
 #                    tier, flags, fit_ok (species-level models)
 #                    and each stage's level at a typical site (within-species context)
@@ -2148,6 +2323,8 @@ level_summary_out = level_summary %>%
 
 # local intermediates
 write_csv(species_summary, file.path(intermediates_dir, "03_contrast_species_summary.csv"))
+# rope labels at the three widths per main species x part (sensitivity, supplement)
+write_csv(rope_sensitivity, file.path(intermediates_dir, "03_contrast_rope_sensitivity.csv"))
 write_csv(level_summary_out, file.path(intermediates_dir, "03_contrast_level_summary.csv"))
 write_csv(group_contrasts, file.path(intermediates_dir, "03_contrast_group_contrasts.csv"))
 write_parquet(export_draws, file.path(intermediates_dir, "03_contrast_draws.parquet"))
