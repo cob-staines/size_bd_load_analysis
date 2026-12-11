@@ -5,8 +5,7 @@ output: html_document
 
 Purpose: process the stage 1 contrast models (`02_contrast_modeling.qmd`, one model per species
 and variant) into per-species summaries of the subadult - adult contrast and how consistent it
-is across sites, years and events, check them against the unified model (m11g), and export the
-contrasts for stage 2. Questions Q1-Q6 and definitions: `README.md`.
+is across sites, years and events, and export the contrasts for stage 2. Questions Q1-Q6 and definitions: `README.md`.
 
 Scales used throughout:
 
@@ -91,8 +90,9 @@ What each summary means:
 
 Run order: `01_contrast_tiers.Rmd` (job table), cluster fits copied into
 `size_bd_contrast/models/`, `02_contrast_modeling.qmd` (full model checks), then this script.
-Optional comparisons read `size_bd_unified/intermediates/unified_03_b_spp_lss_draws.parquet`
-(m11g) and `size_bd_season/intermediates/03_all_contrast_summary.csv` (seasonal models).
+Inputs are all in this folder (README "Decoupling"). The consistency checks against the unified
+model (m11g) and the seasonal models were removed 2026-12-11 (both models retired; README
+decision log).
 
 # Setup
 ```{r}
@@ -1823,62 +1823,6 @@ if (nrow(abs_year_summary) > 0) abs_year_summary %>%
 
 # Consistency checks
 
-## Against the unified model (m11g)
-```{r}
-#| fig-height: 5
-#| fig-width: 10
-
-# m11g species x stage linear predictors (hu logit, mu) at each species' median subadult weather,
-# from 03_size_bd_unified_analysis.qmd. the contrast does not depend on the weather values (weather
-# slopes do not vary by stage). differences are expected: m11g pools species, includes weather and
-# climate zones, and has no event level; the question is whether the two agree in sign and rough
-# size. load contrasts only for jobs with a load stage term (m11g's would rest on the prior).
-m11g_draws = read_parquet(here("size_bd_unified", "intermediates", "unified_03_b_spp_lss_draws.parquet"))
-
-m11g_contrast = m11g_draws %>%
-  select(taxon_capture, life_stage_simple, .draw, hu, mu) %>%
-  pivot_wider(names_from = life_stage_simple, values_from = c(hu, mu)) %>%
-  transmute(taxon_capture, .draw,
-            prevalence = -(hu_subadult - hu_adult),
-            load = mu_subadult - mu_adult) %>%
-  pivot_longer(c(prevalence, load), names_to = "part", values_to = "m11g")
-
-m11g_agg = f_draw_agg(m11g_contrast, c("taxon_capture", "part"), "m11g")
-
-consistency_m11g = species_summary %>%
-  filter(variant == "main") %>%
-  select(taxon_capture, part, tier, fit_ok, contrast_median, contrast_lower_95, contrast_upper_95,
-         contrast_support) %>%
-  inner_join(m11g_agg %>% select(taxon_capture, part, m11g_median, m11g_lower_95, m11g_upper_95, m11g_support),
-             by = c("taxon_capture", "part")) %>%
-  mutate(same_sign = sign(contrast_median) == sign(m11g_median),
-         part = factor(part, levels = c("prevalence", "load")))
-
-p_consistency_m11g = ggplot(consistency_m11g, aes(x = m11g_median, y = contrast_median, color = tier)) +
-  geom_abline(slope = 1, intercept = 0, color = "grey60", linetype = "dashed") +
-  geom_hline(yintercept = 0, color = "grey85") +
-  geom_vline(xintercept = 0, color = "grey85") +
-  geom_errorbar(aes(ymin = contrast_lower_95, ymax = contrast_upper_95), width = 0, alpha = 0.5) +
-  geom_errorbar(aes(xmin = m11g_lower_95, xmax = m11g_upper_95), width = 0, alpha = 0.5, orientation = "y") +
-  geom_point(aes(alpha = fit_ok), size = 2) +
-  scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.35), guide = "none") +
-  scale_color_manual(values = tier_colors) +
-  facet_wrap(~ part, scales = "free") +
-  labs(x = "m11g contrast (median, 95%)", y = "contrast model (median, 95%)",
-       subtitle = "dashed = 1:1") +
-  theme_classic()
-
-p_consistency_m11g
-
-# disagreements in sign, or support in one model only
-consistency_m11g %>%
-  filter(!same_sign | contrast_support != m11g_support) %>%
-  transmute(species = species_label(taxon_capture), part, tier,
-            contrast = fmt_ci(contrast_median, contrast_lower_95, contrast_upper_95), contrast_support,
-            m11g = fmt_ci(m11g_median, m11g_lower_95, m11g_upper_95), m11g_support)
-
-```
-
 ## A. canorus: tier C (main) vs tier A (sensitivity)
 ```{r}
 # does giving canorus the full tier A structure change its mean contrast, or its site-level
@@ -1900,48 +1844,6 @@ canorus_jobs = jobs_fit %>% filter(taxon_capture == "anaxyrus_canorus") %>% pull
             prior_cjs = round(prior_cjs, 3), sd_label,
             sign_consistency = round(sign_consistency_median, 2)) %>%
   arrange(part, level, variant))
-
-```
-
-## Against the seasonal models (optional)
-```{r}
-#| fig-height: 5
-#| fig-width: 10
-
-# the seasonal models' window-mean contrast (the average subadult - adult difference over the
-# co-sampled part of the season, or the sampled window) against this mean contrast. same scales.
-# only where both fits passed the convergence flag. skipped if 03_season_all_species_analysis.Rmd
-# has not been run.
-season_file = here("size_bd_season", "intermediates", "03_all_contrast_summary.csv")
-
-if (file.exists(season_file)) {
-  consistency_season = read_csv(season_file, show_col_types = FALSE) %>%
-    filter(fit_ok) %>%
-    transmute(taxon_capture, part = metric, window,
-              season_median = window_mean_median, season_lower_95 = window_mean_lower_95,
-              season_upper_95 = window_mean_upper_95) %>%
-    inner_join(species_summary %>%
-                 filter(variant == "main", fit_ok) %>%
-                 select(taxon_capture, part, tier, contrast_median, contrast_lower_95, contrast_upper_95),
-               by = c("taxon_capture", "part")) %>%
-    mutate(part = factor(part, levels = c("prevalence", "load")))
-
-  p_consistency_season = ggplot(consistency_season, aes(x = season_median, y = contrast_median, color = tier)) +
-    geom_abline(slope = 1, intercept = 0, color = "grey60", linetype = "dashed") +
-    geom_errorbar(aes(ymin = contrast_lower_95, ymax = contrast_upper_95), width = 0, alpha = 0.5) +
-    geom_errorbar(aes(xmin = season_lower_95, xmax = season_upper_95), width = 0, alpha = 0.5, orientation = "y") +
-    geom_point(size = 2) +
-    scale_color_manual(values = tier_colors) +
-    facet_wrap(~ part, scales = "free") +
-    labs(x = "seasonal model window-mean contrast (median, 95%)", y = "contrast model (median, 95%)",
-         subtitle = "species where both fits converged; dashed = 1:1") +
-    theme_classic()
-  p_consistency_season
-} else {
-  consistency_season = NULL
-  p_consistency_season = NULL
-  message("no seasonal summary found (", season_file, "): skipped")
-}
 
 ```
 
@@ -2102,8 +2004,6 @@ save_plot(p_sd_ratio, "03_contrast_sd_ratio.png", 11, 9)
 save_plot(p_share_compare, "03_contrast_share_compare.png", 11, 9)
 save_plot(p_rel_season_prev, "03_relative_season_prevalence.png", 14, 10)
 save_plot(p_rel_season_load, "03_relative_season_load.png", 14, 10)
-save_plot(p_consistency_m11g, "03_contrast_consistency_m11g.png", 10, 5)
-save_plot(p_consistency_season, "03_contrast_consistency_season.png", 10, 5)
 save_plot(p_response_draws, "03_predictive_response_draws.png", 11, 12)
 
 ```
@@ -2327,7 +2227,6 @@ write_csv(level_summary_out, file.path(intermediates_dir, "03_contrast_level_sum
 write_csv(group_contrasts, file.path(intermediates_dir, "03_contrast_group_contrasts.csv"))
 write_parquet(export_draws, file.path(intermediates_dir, "03_contrast_draws.parquet"))
 write_csv(fit_health, file.path(intermediates_dir, "03_contrast_fit_health.csv"))
-write_csv(consistency_m11g, file.path(intermediates_dir, "03_contrast_consistency_m11g.csv"))
 # per-draw season and year summaries (exploratory; stage 2 tests these formally)
 write_csv(season_summary, file.path(intermediates_dir, "03_contrast_season_summary.csv"))
 write_csv(year_summary, file.path(intermediates_dir, "03_contrast_year_summary.csv"))

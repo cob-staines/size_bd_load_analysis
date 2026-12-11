@@ -4,11 +4,9 @@
 analysis: size_bd_contrast
 status: stage 1 fits (round 4 refits for the R3 change); analysis drafted; environment screen run; predictive model being planned
 replaces: size_bd_unified m11g (02/03/05; decided 2026-11-25, README "Relation to the unified model")
-uses_from_size_bd_unified: 03 m11g comparison only (phase 5)   # being removed: README "Decoupling" (decided 2026-12-11)
-uses_from_size_bd_season: 03 consistency section only (phase 5)   # being removed
-uses_from_size_bd_gam: none (GAM data ported 2026-12-11, phase 4; 07 m3 comparison only until retired)
+uses_from_other_workflows: none (size_bd_unified, size_bd_season, size_bd_gam; README "Decoupling", 2026-12-11)
 shared_inputs: "data/ (raw files), python/environmental_timeseries_pull/ (weather cache), RIBBiTR database"   # repo-level, allowed
-data: size_bd_unified/intermediates/bd_model_env_unified_2026-11-12.RData
+data: size_bd_contrast/intermediates/00b_model_data_2026-11-12.RData   # frozen copy of the original model data (00b header); 00b_model_data.RData after the refit before publication
 response: bd_load_co100_density
 family: hurdle_lognormal
 stage_coding: {variable: stage_c, adult: -0.5, subadult: 0.5}
@@ -452,9 +450,9 @@ and R3 are kept from round 2, where R1 was the site threshold, now part of the c
   cancel in a ratio).
 - Tier A: event contrasts against day of year (calendar axis from each species' seasonal
   origin), optionally with life-history windows.
-- Consistency: mean contrast vs m11g (agreed in sign and rough size; kept until m11g is
-  retired from the manuscript inputs); *A. canorus* sensitivity vs main fit (kept in the code,
-  not reported: Manuscript plan); optionally vs the seasonal models (`size_bd_season/`).
+- Consistency: *A. canorus* sensitivity vs main fit (kept in the code, not reported: Manuscript
+  plan). The checks against m11g (agreed in sign and rough size) and the seasonal models were
+  removed 2026-12-11 with the decoupling (both models retired).
 - Exports for the downstream models: species, population, site-year and event contrasts (fixed + random parts)
   with posterior mean and sd, a thinned draw set, and the identifiers needed to join climate.
 
@@ -556,7 +554,7 @@ What replaces what:
 | between-population spread, variance components (`unified_03_j/k`) | contrast sds by level, variance shares (`03`) |
 | species meta-model with phylogeny and traits (`05`, `unified_05_*`) | predictive model (Downstream models), on `03` outputs |
 | environment -> infection (`unified_03_d/e/h/i`) | dropped. The downstream models ask environment -> contrast instead |
-| cutoff sensitivity (m11g at co100 / co300 / co1000) | naive bootstrap cutoff check only (`size_bd_unified/th_sensitivity_analysis.Rmd`, naive part; independent of m11g) |
+| cutoff sensitivity (m11g at co100 / co300 / co1000) | naive bootstrap cutoff check only (`th_sensitivity_analysis.Rmd`, ported from `size_bd_unified/`, naive part; independent of m11g) |
 | environment priors for the GAM (`size_bd_gam/02`, m11g new-taxon draws) | not needed: the GAM takes stage 1's nuisance structure (event intercepts) and drops climate terms (Downstream models) |
 
 What is lost, accepted:
@@ -608,7 +606,7 @@ GAM (06, 07)                      finer age resolution; stage 1 nuisance structu
   *R. sierrae*; from `data/species_notes_2026-11-26.csv`, coding fixed for *R. catesbeiana*,
   *R. clamitans* and *H. phyllodes* on 2026-11-26), plus a phylogenetic random effect
   (`(1 | p | gr(taxon_capture, cov = A))`, correlation matrix from
-  `size_bd_unified/intermediates/phylo_tree.nwk`). The extended group overlaps partly with
+  `intermediates/00d_phylo_tree.nwk`). The extended group overlaps partly with
   *Rana* (the phylogenetic effect competes) and with the Sierra Nevada epizootics; the two
   eastern bullfrogs weaken the overlap with region.
 - *Left out*:
@@ -616,7 +614,7 @@ GAM (06, 07)                      finer age resolution; stage 1 nuisance structu
     at ~23 degrees C and ~3500 mm, the Sierra Nevada species at 0-1 degrees C, the Brazilian
     species at ~19 degrees C), entangled with lab and lineage, and within species long-term site
     climate explains little of the contrast (environment screen, below). Available in
-    `size_bd_unified/intermediates/species_bioclim.csv`.
+    `intermediates/00c_species_bioclim.csv`.
   - body size: correlated with habitat breadth (log adult SVL vs log habitat breadth, r = 0.71).
   - stage gap (subadult / adult SVL): partly reflects sampling (metamorphs vs older juveniles)
     and the SVL cutoff, and is mechanically tied to the load response: load density = copies /
@@ -762,7 +760,7 @@ question. What remains is whether the *contrast* changes with conditions, asked 
   Q1-Q3. Given the screen, the justified scope would be weather only, for the tier A parts:
   site-climate moderators are low priority.
 - *Site climate* (Q5, site level): long-term normals (CHELSA bioclim 1981-2010 at site coordinates,
-  `size_bd_unified/site_bioclim.Rmd`), not the site mean of swab-date weather ("climate at
+  `00c_site_climate.Rmd`), not the site mean of swab-date weather ("climate at
   sampling time"). Added to the screen as a third model (`site`: weather terms + annual mean
   temperature, temperature seasonality, log2 annual precipitation, precipitation seasonality,
   each population's climate centered within species, shared slopes). The between-site slopes rest
@@ -833,9 +831,9 @@ stage 1 model:
   stage gap vary by site as a step at the SVL cutoff, an artifact of the cutoff for SVL-staged
   species, and asked stage 1's Q2 (site and site-year levels) again. No varying size effect either
 - species: the 14 with >= 100 swabs of each stage in the stage 1 data. A post-hoc description of
-  the existing GAM data (`size_bd_gam/00`, chosen by hand for SVL coverage): all 14 have >= 130,
+  the existing GAM data (`size_bd_gam/00`, now `00f1_gam_survey_data.Rmd`; chosen by hand for SVL coverage): all 14 have >= 130,
   every other stage 1 species <= 97 (*A. americanus*, 97 adults). Others can be added by name
-  (data prep in `size_bd_gam/00`), labeled as below the cutoff
+  (data prep in `00f1_gam_survey_data.Rmd`), labeled as below the cutoff
 - events are built from all the species' swab dates, metamorphs included, so event counts can
   differ slightly from stage 1 (in practice not at all for co-sampled subadult + adult events:
   *R. sierrae* 162 either way). Metamorphs do not shape the smooth (it is off for them), but
@@ -915,7 +913,7 @@ decoupling never forces a refit.
 | 2 | small inputs: `00c_site_climate.Rmd`, `00d_phylogeny.Rmd`, `00e_species_habitat.qmd`, `00g_season_origins.Rmd` | done 2026-12-11: tree identical (Newick text, 37 tips), site / species bioclim byte-identical, season origins identical (34 species), IUCN re-query identical for every species except *S. multiplicata* (not in the current model data); readers repointed in 03, 04, 05, 08, 09 |
 | 3 | model data: `00a_survey_data.Rmd`, `00b_model_data.Rmd` | done 2026-12-11: rebuild matches the original in rows (57,845), columns, species and stage counts, site table and registry, but not in Bd values: the random in-database picks changed the qPCR result for 1,077 RIBBiTR swabs (963 *R. sierrae*, 111 *R. muscosa*, 2 *P. regilla*, 1 *C. panamansis*; median ratio 0.98, middle half within about +-0.45 log10; 69 detection changes at 100 copies) and the swab for 37 captures (22 *H. phyllodes*, 15 *I. henselii*; *H. phyllodes* prevalence 0.447 -> 0.411). Picks made reproducible (seeded hash pick); the original output frozen as `intermediates/00b_model_data_2026-11-12.RData` (not tracked: survey records) and read by every script; cluster `DATA_FILE` unchanged (same file). Refit on the deterministic data before publication |
 | 4 | GAM data: `00f1_gam_survey_data.Rmd`, `00f2_gam_model_data.Rmd`, with the seeded picks of phase 3; original output frozen as `intermediates/00f2_gam_data_2026-11-15.RData` (byte-identical copy) and read by `06`; cluster unaffected (reads `06_gam_model_data.rds`) | done 2026-12-11: rebuild matches the frozen data in rows (56,082), columns, swabs, stage counts, site registry and every non-database source; only the qPCR pick differs (1,026 swabs, mostly MLRG; median log10 shift +0.01, largest prevalence change 0.14 pp, largest mean ln load change 0.017). The 43,008 RIBBiTR swabs shared with `00b` got the same qPCR result in both separate queries (the random picks disagreed on 1,040): the seeded pick is reproducible. `06` exports byte-identical |
-| 5 | remove the m11g and seasonal-model consistency sections of `03`; run-order headers; this README | to do |
+| 5 | remove the m11g and seasonal-model consistency sections of `03`; run-order headers; this README | done 2026-12-11: both sections and their exports (`03_contrast_consistency_m11g.csv`, the two consistency figures; read by nothing else) removed; no script reads `size_bd_unified`, `size_bd_season` or `size_bd_gam` (mentions left are provenance notes) |
 | 6 | independence test: no reads of the other workflows (grep), re-run with them renamed, manuscript exports unchanged | to do |
 
 ## Glossary
