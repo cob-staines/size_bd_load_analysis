@@ -753,7 +753,7 @@ p_b3
 #                  (B1's precipitation smd and 01 use the 10-day sum; not the same quantity)
 # raw Bd values are compared within a species only (labs differ). metamorphs are not included
 # (stage 1 data: subadults and adults).
-source(here("size_bd_unified", "svl_stage_cutoffs.R"))   # svl_cutoff_species()
+source(here("size_bd_contrast", "svl_stage_cutoffs.R"))   # svl_cutoff_species()
 
 # column order: pairs side by side (confounded, separable), eastern US, panama, western US
 track_species = c("pseudacris_crucifer", "rana_clamitans",

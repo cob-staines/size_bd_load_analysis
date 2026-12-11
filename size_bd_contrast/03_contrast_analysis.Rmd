@@ -116,11 +116,9 @@ load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.R
 source(here("size_bd_contrast", "contrast_data_functions.R"))
 # contrast_slope_groups, contrast_sd_prior_quantile
 source(here("size_bd_contrast", "contrast_model_functions.R"))
-# conv_check
-source(here("size_bd_season", "season_check_functions.R"))
-# f_draw_agg: median / 50% / 95% intervals, net effect, pd and support labels, so contrasts are
-# reported in the same language as the unified analysis
-source(here("size_bd_unified", "contrast_functions.R"))
+# conv_check; f_draw_agg: median / 50% / 95% intervals, net effect, pd and support labels
+# (ported from size_bd_season / size_bd_unified, 2026-12-11)
+source(here("size_bd_contrast", "report_functions.R"))
 
 ```
 
@@ -439,7 +437,7 @@ for (v in c("level_adult", "level_subadult")) {
 ```{r}
 # a compact flag carried with every result, so a problem fit is not read uncritically. the full
 # checks (LOO, predictive checks, prior sensitivity) are in 02_contrast_modeling.qmd.
-# thresholds as in conv_check (season_check_functions.R); a few divergences are tolerated.
+# thresholds as in conv_check (report_functions.R); a few divergences are tolerated.
 fit_health = fit_convergence %>%
   mutate(fit_ok = max_rhat < 1.01 & min_ess_bulk > 400 & min_ess_tail > 400 &
            n_divergent <= 5 & min_ebfmi > 0.3) %>%
@@ -2122,7 +2120,7 @@ desc_data = brms_data %>%
 
 # subadult / adult svl cutoff and its reference per species (the shared stage rules of the data
 # preparation; field-label species have no single cutoff: NA)
-source(here("size_bd_unified", "svl_stage_cutoffs.R"))
+source(here("size_bd_contrast", "svl_stage_cutoffs.R"))
 size_cutoff = svl_cutoff_species(sort(unique(desc_data$taxon_capture)))
 
 # ---- species data summary (counts) ----

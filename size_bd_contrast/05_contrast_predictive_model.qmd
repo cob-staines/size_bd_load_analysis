@@ -55,8 +55,8 @@ models_dir = here("size_bd_contrast", "models", "predictive")
 figures_dir = here("size_bd_contrast", "figures")
 dir.create(models_dir, recursive = TRUE, showWarnings = FALSE)
 
-# conv_check() (shared with the other brms analyses)
-source(here("size_bd_season", "season_check_functions.R"))
+# conv_check() (report_functions.R, shared with the other contrast brms analyses)
+source(here("size_bd_contrast", "report_functions.R"))
 
 set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 

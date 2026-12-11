@@ -40,8 +40,8 @@ load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.R
 source(here("size_bd_contrast", "contrast_data_functions.R"))
 # prep_contrast_data(), contrast_formula(), contrast_priors()
 source(here("size_bd_contrast", "contrast_model_functions.R"))
-# conv_check(), loo_check(), ppc_stage() (shared with the seasonal models)
-source(here("size_bd_season", "season_check_functions.R"))
+# conv_check(), loo_check(), ppc_stage() (ported from size_bd_season, 2026-12-11)
+source(here("size_bd_contrast", "report_functions.R"))
 
 ```
 

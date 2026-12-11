@@ -7,7 +7,7 @@ Model-free check of the subadult / adult SVL cutoff for the species of the contr
 the companion of `th_sensitivity_analysis.Rmd` (Bd cutoff). Added 2026-11-30.
 
 Why: each species' cutoff is fixed a priori from the literature (lower bound of size at sexual
-maturity, `size_bd_unified/svl_stage_cutoffs.R`), several from a single source or a personal
+maturity, `svl_stage_cutoffs.R`), several from a single source or a personal
 communication. The contrast models were fit at that cutoff only; refitting them at other
 cutoffs would be a separate decision (ask before any refit). This sweep asks how much the raw
 subadult - adult difference depends on where the line is drawn.
@@ -64,7 +64,7 @@ contrast_species = read_csv(file.path(intermediates_dir, "01_contrast_species.cs
   pull(taxon_capture)
 
 # literature cutoffs (the shared stage rules; NA for species staged from field labels)
-source(here("size_bd_unified", "svl_stage_cutoffs.R"))
+source(here("size_bd_contrast", "svl_stage_cutoffs.R"))
 svl_cutoffs = svl_cutoff_species(contrast_species)
 
 # modeled mean contrast (main fits) for the summary table. the prevalence part is already on

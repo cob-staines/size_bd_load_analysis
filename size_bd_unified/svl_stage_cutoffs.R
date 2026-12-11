@@ -1,3 +1,6 @@
+# FROZEN 2026-12-11: the source of truth is now size_bd_contrast/svl_stage_cutoffs.R (decoupling,
+# size_bd_contrast/README.md decision log). edit the stage rules there, not here.
+#
 # subadult / adult stage rules per species and data source: the single definition used by
 # 00_survey_data.Rmd (stage assignment) and 01_model_data.Rmd (svl histograms with cutoff lines).
 # a tracked .R file rather than a csv (csvs are git-ignored in this repo).

@@ -48,7 +48,7 @@ source(here("size_bd_contrast", "contrast_data_functions.R"))
 # formula and prior builders, run settings (copied verbatim into the cluster script)
 source(here("size_bd_contrast", "gam_model_functions.R"))
 # subadult / adult svl cutoffs, for the species table
-source(here("size_bd_unified", "svl_stage_cutoffs.R"))
+source(here("size_bd_contrast", "svl_stage_cutoffs.R"))
 
 intermediates_dir = here("size_bd_contrast", "intermediates")
 # GAM fits (local or copied from the cluster); 07 reads from the same folder

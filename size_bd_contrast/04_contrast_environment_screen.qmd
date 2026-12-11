@@ -49,8 +49,8 @@ load(here("size_bd_unified", "intermediates", "bd_model_env_unified_2026-11-12.R
 
 # constants (min_swabs_unit, response_col), add_contrast_groups()
 source(here("size_bd_contrast", "contrast_data_functions.R"))
-# conv_check() (shared with the seasonal and contrast models)
-source(here("size_bd_season", "season_check_functions.R"))
+# conv_check() (report_functions.R, shared with the contrast models)
+source(here("size_bd_contrast", "report_functions.R"))
 
 set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 
