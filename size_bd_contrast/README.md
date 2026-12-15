@@ -25,8 +25,9 @@ contrast_rule:  # per part (hu: prevalence counts, mu: load counts); README "Con
   # the contrast varies at a level with at least this many co-sampled units there, and only if
   # it also varies at the level above (nested)
   min_co_units: {population: 3, pop_year: 5, pop_year_event: 10}
-  # no contrast sd at any level when fewer swabs than this sit in co-sampled populations
-  # (species-level, prevalence definition)
+  # no contrast sd at any level when less than this share of the part's swabs sits in its
+  # co-sampled populations: prevalence, all swabs (prevalence definition); load, positive swabs
+  # (load definition; 2026-12-15, was the prevalence share for both parts)
   min_pct_swabs_in_co_pop: 25
 tiers:  # names for the result: number of levels at which the contrast varies
   A: "population + pop_year + pop_year_event"
@@ -247,8 +248,10 @@ the same question as a tier A one).
   co-sampled counts): the contrast varies at a level when there are at least **3 co-sampled
   sites / 5 co-sampled site-years / 10 co-sampled events**, and only if it also varies at the
   level above (an event-level contrast needs a site-year-level one). No level gets a contrast SD
-  when **fewer than 25% of the species' swabs fall in co-sampled sites**: the contrast then
-  mostly compares different populations.
+  when **fewer than 25% of the part's swabs fall in its co-sampled sites**: the contrast then
+  mostly compares different populations. For prevalence the share counts all swabs in
+  prevalence co-sampled sites; for load, *Bd*-positive swabs in load co-sampled sites, since the
+  load part is fit to positives only (2026-12-15; decision log).
 - **Tiers** name the result, by the number of levels at which the contrast varies:
   - **A** (3): site, site-year and event
   - **B** (2): site and site-year
@@ -387,8 +390,10 @@ answered the same question ("can the data say how much the contrast varies at th
 Every other species and part kept its round 2 tier. Code: `contrast_tier()` in
 `contrast_data_functions.R`.
 
-**Threshold sensitivity** (thresholds fixed a priori, not tuned): the 25% cutoff is robust
-(*N. viridescens* 2.6%; the next species not in D, *P. crucifer*, 58%). Species exactly at a
+**Threshold sensitivity** (thresholds fixed a priori, not tuned): the 25% cutoff is robust for
+prevalence (*N. viridescens* 2.6%; the next species not in D, *P. crucifer*, 58%). For load,
+on the positive-swab share (2026-12-15): *P. crucifer* 21.8% (tier D), then *H. phyllodes* 60.3%
+and *L. sphenocephalus* 63.2%. Species exactly at a
 threshold: 3 co-sampled sites (*H. phyllodes*, *A. canorus*, *B. faber*, prevalence), 5
 site-years (*L. warszewitschii*, *R. pipiens*, *A. fowleri*), 10 events (*C. panamansis*,
 *R. catesbeiana*).
@@ -1268,6 +1273,23 @@ Dated one-liners; the reasoning is in the linked sections.
   random in-database picks, so the same seeded hash pick (same salt) is used, and the current
   GAM fits' data is frozen (`00f2_gam_data_2026-11-15.RData`, read by `06`) until the GAM refit
   before publication, together with the contrast refit.
+- 2026-12-15: load between-population share counted on the load part's own data (Contrast
+  levels). Until now the 25% rule used one species-level share for both parts: all swabs in
+  prevalence co-sampled populations. The load part is fit to *Bd*-positive swabs only, and its
+  other rules already count positives (load co-sampling, R2, R3), so its share is now the
+  positive swabs in load co-sampled populations (`pct_pos_in_co_load`, `count_co_units()`).
+  A correction of the rule's definition to its purpose (no contrast SD when a part rests mostly
+  on single-stage populations, where intercept and contrast deviations cannot be told apart),
+  not a response to an uninformed or failed fit; decided before refitting. Checked on all
+  species: one part changes, *P. crucifer* load C -> D (58.2% on the old share, 21.8% on
+  positives; 256 adult and 10 subadult positives, 6 load co-sampled populations; its load
+  population SD was 0.28 [0.01, 1.26], prior-sensitive, CJS 0.25). The intermediate definition
+  (all swabs in load co-sampled populations, 26.9%) would not have moved it. *S. holbrookii*
+  load (already D) changes its D reason from few co-sampled sites to between-population (0%).
+  Consequences: refit *P. crucifer* (local); re-run `01` (jobs file), `03` (load tier D tau
+  loses *P. crucifer*'s narrowed site SD: 0.269 -> 0.260; *P. crucifer* load se inflated with
+  n_co_pops = 6) and `05` (all fits refit on the changed responses). The cluster script reads
+  the tiers from the jobs file, so it needs no code change. Manuscript: tier table caption.
 
 ## Open questions
 

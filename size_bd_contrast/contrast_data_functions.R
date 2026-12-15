@@ -20,8 +20,10 @@ min_co_pops = 1            # ... and >= 1 co-sampled population
 min_co_pops_slope = 3        # site-level contrast sd: >= 3 co-sampled populations
 min_co_popyears_slope = 5    # site-year-level contrast sd: >= 5 co-sampled site-years
 min_co_events_slope = 10     # event-level contrast sd: >= 10 co-sampled events
-min_pct_swabs_co_pop = 25    # no contrast sd at any level if < 25% of swabs are in co-sampled
-                             # populations (between-population: tier D)
+min_pct_swabs_co_pop = 25    # no contrast sd at any level if < 25% of the part's swabs are in
+                             # co-sampled populations (between-population: tier D). per part
+                             # (2026-12-15): prevalence, all swabs in prevalence co-sampled
+                             # populations; load, positive swabs in load co-sampled populations
 # time-segregated flag (caveat only): fewer co-sampled events than half the number of
 # co-sampled site-years (so >= 1 co-sampled site-year). no minimum number of site-years
 # (2026-11-26; was >= 3): the minimum left out the most segregated species (1-2 co-sampled
@@ -108,7 +110,8 @@ co_unit_flags = function(df, unit, response = response_col,
 count_co_units = function(df, unit, response = response_col,
                           min_swabs = min_swabs_unit, min_pos = min_pos_unit) {
   co_unit_flags(df, unit, response, min_swabs, min_pos) %>%
-    mutate(n_unit = n_adult + n_subadult) %>%
+    mutate(n_unit = n_adult + n_subadult,
+           n_pos_unit = n_pos_adult + n_pos_subadult) %>%
     group_by(taxon_capture) %>%
     summarise(n_units = n(),
               n_co = sum(co),
@@ -117,6 +120,12 @@ count_co_units = function(df, unit, response = response_col,
               # the same share with the load definition (>= 1 positive of each stage as well);
               # used for the load part of the predictive model's check fit (2026-11-26)
               pct_swabs_in_co_load = round(100 * sum(n_unit[co_load]) / sum(n_unit), 1),
+              # share of positive swabs in load co-sampled units: the load part is fit to the
+              # positives only, so this is the load part's between-population share (contrast
+              # levels rule, 2026-12-15). NA without positives (load part "none")
+              pct_pos_in_co_load = if (sum(n_pos_unit) > 0) {
+                round(100 * sum(n_pos_unit[co_load]) / sum(n_pos_unit), 1)
+              } else NA_real_,
               .groups = "drop")
 }
 
@@ -126,9 +135,11 @@ count_co_units = function(df, unit, response = response_col,
 # above (nested), so the tier is just the number of levels it varies at:
 #   A: site + site-year + event      B: site + site-year      C: site      D: none (mean only)
 # a slope also needs its intercept level to be in the model (R2: has_pop_year / has_event).
-# D when the species is between-population (< min_pct_swabs_co_pop % of swabs in co-sampled
-# populations: hundreds of single-stage sites, where intercept and contrast deviations cannot be
-# told apart) or has < min_co_pops_slope co-sampled populations.
+# D when the part is between-population (< min_pct_swabs_co_pop % of the part's swabs in its
+# co-sampled populations: hundreds of single-stage sites, where intercept and contrast deviations
+# cannot be told apart) or has < min_co_pops_slope co-sampled populations. the share is the
+# part's own (2026-12-15): prevalence, all swabs in prevalence co-sampled populations; load,
+# positive swabs in load co-sampled populations (pct_pos_in_co_load from count_co_units()).
 # "none" (load part with no positives in a stage) passes through.
 contrast_tier = function(n_co_pops, n_co_popyears, n_co_events, pct_swabs_in_co_pop,
                          has_pop_year, has_event, none = FALSE) {

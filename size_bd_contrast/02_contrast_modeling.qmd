@@ -89,6 +89,7 @@ contrast_formula(example_job)
 
 # a simplified job for comparison: s. holbrookii (both parts "fixed", no load events, sigma ~ 1)
 contrast_formula(filter(contrast_jobs, job == "scaphiopus_holbrookii_main"))
+contrast_formula(filter(contrast_jobs, job == "rana_sierrae_main"))
 
 # priors for the clamitans job: the contrast sds (class sd, coef stage_c) get exponential(2), the
 # intercept sds exponential(1)

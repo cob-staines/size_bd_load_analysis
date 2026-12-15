@@ -135,6 +135,28 @@ species_traits = tibble(taxon_capture = included) %>%
 
 write_csv(species_traits, file.path(intermediates_dir, "08_context_species_traits.csv"))
 
+# manuscript export (supplement table of life-history traits, build_intermediates.Rmd): the
+# life-history columns above and the species climate (CHELSA, mean over the species' sites),
+# plus the stage habitats and age at maturity from the species notes
+# (codes: habitat A aquatic, T terrestrial, AT both; age at metamorphosis D direct, R < 2
+# months, M 2-12 months, E > 12 months; age at maturity as written in the notes, with the
+# category first: rapid < 6 months, moderate 6-24 months, extended > 24 months)
+repo_dir = gsub("size_bd_load_analysis", "", here())
+manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
+species_notes_ms = read_csv(here("data", "species_notes_2026-11-26.csv"), show_col_types = FALSE,
+                            name_repair = "unique_quiet") %>%
+  filter(!is.na(species)) %>%
+  transmute(taxon_capture = species,
+            larval_habitat = `larval habitat`, juvenile_habitat = juveniie_habitat,
+            adult_habitat, age_maturity = `Age at Maturity`)
+species_traits %>%
+  select(taxon_capture, habitat_breadth, aquatic_index, age_metamorphosis, adult_svl_mm,
+         bio1_temp_mean, bio4_temp_seasonality, bio12_precip_annual, bio15_precip_seasonality) %>%
+  left_join(species_notes_ms, by = "taxon_capture") %>%
+  relocate(larval_habitat, juvenile_habitat, adult_habitat, .after = aquatic_index) %>%
+  relocate(age_maturity, .after = age_metamorphosis) %>%
+  write_csv(paste0(manuscript_data_dir, "contrast_08_a_species_traits.csv"))
+
 # missing values (expected: adult svl for r. luteiventris, load contrast for b. faber)
 species_traits %>%
   summarise(across(everything(), ~ sum(is.na(.x)))) %>%

@@ -1585,6 +1585,8 @@ season_curve_draws = function(units, get_m, transform = identity) {
 # facet_note: optional per-job suffix for the facet label (e.g. "event sd mostly prior");
 # ref_line: y of the reference line (0 for contrasts, 1 for ratios; NULL = none);
 # facet_scales: "free" (each species its own y range) or "free_x" (one y range for all species)
+# month axis labels: every month_label_step-th month, starting in January (2 = Jan, Mar, May, ...)
+month_label_step = 2
 plot_curves = function(curves, pts, part_name, y_label, subtitle, facet_note = NULL,
                        y_scale = NULL, ref_line = 0, facet_scales = "free") {
   if (!"part" %in% names(curves)) return(NULL)   # no draws
@@ -1599,13 +1601,26 @@ plot_curves = function(curves, pts, part_name, y_label, subtitle, facet_note = N
     mutate(species = paste0(species_label(taxon_capture), coalesce(note, "")),
            species = factor(species, levels = species)) %>%
     select(job, species)
-  p = ggplot(left_join(cu, facet_labels, by = "job"), aes(x = season_day, y = value)) +
+  # x = calendar position: the species' seasonal origin (day of year) plus days since it, so a
+  # season crossing the new year stays continuous (values run past 365). month ticks then sit at
+  # the same calendar days in every panel; breaks outside a panel's range are dropped
+  add_calendar_day = function(d) {
+    d %>%
+      left_join(season_origins %>% rename(origin_calendar = origin_doy), by = "taxon_capture") %>%
+      mutate(calendar_day = coalesce(origin_calendar, 1) + season_day)
+  }
+  month_ticks = seq(1, 12, by = month_label_step)
+  p = ggplot(left_join(cu, facet_labels, by = "job") %>% add_calendar_day(),
+             aes(x = calendar_day, y = value)) +
     (if (!is.null(ref_line)) geom_hline(yintercept = ref_line, color = "grey60") else NULL) +
     geom_line(aes(group = interaction(.draw, segment)), alpha = 0.08, color = "#2166AC") +
-    geom_point(data = left_join(pts, facet_labels, by = "job"), aes(y = point_value),
-               size = 0.8, alpha = 0.6) +
+    geom_point(data = left_join(pts, facet_labels, by = "job") %>% add_calendar_day(),
+               aes(y = point_value), size = 0.8, alpha = 0.6) +
+    scale_x_continuous(breaks = c(month_start_doy[month_ticks], month_start_doy[month_ticks] + 365),
+                       labels = rep(month.abb[month_ticks], 2)) +
     facet_wrap(~ species, scales = facet_scales, ncol = 4) +
-    labs(x = "day of the species' season (from its seasonal origin)", y = y_label, subtitle = subtitle) +
+    labs(x = "month (each species' season runs continuously from its seasonal origin)",
+         y = y_label, subtitle = subtitle) +
     theme_classic() +
     theme(strip.text = element_text(face = "italic", size = 8))
   if (!is.null(y_scale)) p = p + y_scale
