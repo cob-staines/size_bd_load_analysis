@@ -213,6 +213,7 @@ fit_contrast_model = function(job_row) {
 }
 
 # e.g. fit_contrast_model(filter(contrast_jobs, job == "silverstoneia_flotator_main"))
+fit_contrast_model(filter(contrast_jobs, job == "pseudacris_crucifer_main"))
 
 ```
 

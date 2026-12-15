@@ -184,7 +184,10 @@ the same question as a tier A one).
   traits: H2 (prevalence, load), the prevalence - load correlation, and in the second set the
   trait slopes (extended larval period, log habitat breadth, aquatic index). LOO (no gain from the
   phylogeny once traits are in) and the robustness fits (leave-one-species-out, without the
-  time-segregated species, same-condition contrasts) reported in the text. Supplement: the trait
+  time-segregated species, same-condition contrasts, ordinal coding of age at metamorphosis as
+  the sensitivity on the 12-month cutoff) reported in the text. Trait screen (S1-S8, one forest
+  plot) and alternatives (B1-B3) with descriptive LOO (2026-12-15; "Trait screen and alternative
+  models"). Supplement: the trait
   correlation matrix and tree with traits (`08` A1 / A3), which feed the discussion of what
   "phylogeny" stands for here (larval period, body size, habitat breadth, climate and region go
   together across these species).
@@ -636,8 +639,65 @@ GAM (06, 07)                      finer age resolution; stage 1 nuisance structu
 - *Variants*: an ordinal version of age at metamorphosis (`mo()`, D < R < M < E) as a
   sensitivity fit; only its total effect is readable (D and R hold 1 and 2 species).
 
+**Trait screen and alternative models** (specified 2026-12-15, before fitting; not yet run). The
+main model's predictors were chosen a priori and the left-out traits excluded by reasoning
+(above). These fits show the data behind those choices. They do not select the reported model:
+the main model stays the main result whatever they show.
+
+- *Why not select by LOO*: the aim is to show which species traits go with the contrast, not to
+  predict new species. With 31 species, elpd differences between trait models are expected to
+  sit within about 1-2 se (phylogeny vs none: -2.6, se 2.7, prevalence; -1.5, se 1.8, load), so
+  a LOO rule would pick from noise. Correlated traits (log adult SVL vs log habitat breadth,
+  r = 0.71) predict about equally well, so the pick between them would be arbitrary. A selected
+  model's slopes are biased away from 0 and their intervals ignore the selection.
+  Projection predictive selection (`projpred`) and stacking also target prediction, and do not
+  support this `mvbf` model with `se()` and a phylogenetic covariance.
+- *Shared settings*: as the main fit: stage 1 mean contrasts of all species (31 prevalence, 30
+  load), tier D se inflation, phylogenetic effect, sigma, priors (slopes normal(0, 1)), sampler
+  settings. Continuous traits standardized over the 31 species, so every slope is per sd and
+  comparable across traits; extended larval period coded +/- 0.5 (slope = extended - other).
+- *A. Single-trait screen* (exploratory). One model per trait: the trait + phylogeny.
+  | fit | trait | note |
+  |---|---|---|
+  | S1 | extended larval period | 6 of 8 extended species are *Rana* |
+  | S2 | log habitat breadth | r = 0.71 with log adult SVL |
+  | S3 | aquatic index | |
+  | S4 | log adult SVL (median of sampled adults) | *R. luteiventris* has no SVL (see below) |
+  | S5 | mean annual temperature (bio1) | across species close to a region label |
+  | S6 | temperature seasonality (bio4) | as S5 |
+  | S7 | log annual precipitation (bio12) | as S5; log, as it spans ~700-3500 mm |
+  | S8 | precipitation seasonality (bio15) | as S5 |
+
+  Each slope is a marginal association: it includes the effects of every trait correlated with
+  it. Reported next to the trait correlation matrix (`08` A1), so a reader sees which
+  associations cannot be told apart. Plus H2 per fit, against the phylogeny-only fit: how much
+  of the clade structure each trait takes up.
+- *B. Alternatives to the main model* (one question each):
+  | fit | formula | question |
+  |---|---|---|
+  | B1 | main with log adult SVL in place of log habitat breadth | is the habitat-breadth slope a body-size slope? |
+  | B2 | main + log adult SVL | can the two be separated? (wide slopes in both = no, itself the result) |
+  | B3 | main + bio1 | does the extended-larval slope hold with a crude climate / region term? (bio1 chosen as the axis that separates the Sierra Nevada, Panama and Brazil groups) |
+- *Reporting*: slopes as median, 50 / 95% intervals and pd; screen slopes as one forest plot.
+  LOO per part (one response at a time, as brms requires with `subset()`): elpd differences with
+  se, screen fits against the phylogeny-only fit, B fits against main. Descriptive only: no fit
+  is chosen by it, and |difference| < 2 se is read as "not distinguished". Pareto k reported;
+  k > 0.7 noted, not refit with moment matching unless it changes a reading.
+- *Reading rules* (fixed now): a trait with support alone (S) but not in the main model (or in
+  B2) is "associated, not separable from" the correlated trait (named, with r); a main-model
+  slope that holds in B1-B3 is "robust to" that alternative; one that shrinks toward 0 is
+  "shared with" it. Climate slopes are read as region / lab / lineage contrasts, not climate
+  effects.
+- *Not done*: stepwise or all-subsets search, model averaging, a full model with every trait
+  (8 correlated slopes on 31 species, uninformative), interactions.
+- *R. luteiventris* (no SVL in its data): left out of the body-size fits only (S4, B1, B2: 30
+  species for prevalence, 29 for load; decided 2026-12-15). LOO needs the same species in both
+  fits, so these are compared with the phylogeny-only and main models refit on the same 30
+  species (reference fits, not reported otherwise). Dropping it removes one of the 8 extended
+  species from B1 / B2, which is noted when reading their extended-larval slopes.
+
 The mix of same-condition and realized contrasts across species (How to read the results) is
-handled in three parts (decided 2026-11-26):
+handled in two parts (decided 2026-11-26; a third, the check fit below, removed 2026-12-15):
 
 - *main*: the stage 1 mean contrasts of all species (31 for prevalence, 30 for load), with the
   stage sampling conditions (SMDs, share of swabs in co-sampled events) reported next to every
@@ -648,9 +708,9 @@ handled in three parts (decided 2026-11-26):
   rest on the mix; disagreement is itself a result about timing. Prevalence comes from a
   binomial model on the co-sampled events' counts, load from the empirical event contrasts
   (environment screen, fixed-species null model). The empirical prevalence logits were replaced
-  on 2026-11-27 (Same-condition prevalence estimators, below); they stay as a labelled
-  comparison fit.
-- *check, descriptor as covariate*: one fit adding the share of swabs in co-sampled events
+  on 2026-11-27 (Same-condition prevalence estimators, below); the labelled comparison fit on
+  them was removed from `05` on 2026-12-15 (the estimator's effect is documented in `04`).
+- *check, descriptor as covariate* (removed 2026-12-15; results below kept as history): one fit adding the share of swabs in co-sampled events
   (prevalence definition for the prevalence part, load definition for the load part; chosen over
   |SMD| of temperature, which would miss timing differences in aseasonal Panama); its slope
   near 0 = the mix does not shift contrasts systematically. Read cautiously: it uses a predictor
@@ -708,8 +768,8 @@ Results so far (`05`, 2026-11-27; medians, 95% intervals):
   contrasts, not as a general pattern. (The time-segregated flag cannot mark species with no
   co-sampled site-years, e.g. *P. regilla*, *A. varius*, *R. haematiticus*, *S. sila*; the main
   model on the same-condition species covers those.)
-- *synchrony is not a main covariate* (decided 2026-11-27): the check fit already tests it (no
-  shift); it is partly caused by life history (overwintering larvae make stages co-occur), so
+- *synchrony is not a main covariate* (decided 2026-11-27): the check fit tested it (no
+  shift; fit removed 2026-12-15); it is partly caused by life history (overwintering larvae make stages co-occur), so
   adjusting for it would remove part of the trait effect; it reflects survey design as much as
   biology; and the pattern is concentrated in a few species, not linear. Instead: the main fit
   without the 11 time-segregated species (flag set a priori) as a targeted sensitivity fit.
@@ -885,7 +945,7 @@ species).
 | `r-brms-contained/size_bd_contrast_modeling.R` + `hpc/` | cluster fits, one job per array index (`hpc/submit_size_bd_contrast.sh` submits the four resource groups) | written |
 | `03_contrast_analysis.Rmd` | stage 1 results (mean contrasts, contrast sds, sign consistency, variance shares, group contrasts), consistency checks, exports for the downstream models | written |
 | `04_contrast_environment_screen.qmd` | environment screen: empirical contrasts of co-sampled events vs within-season and between-year weather, and long-term site climate (Downstream models) | written, run (weather and site models) |
-| `05_contrast_predictive_model.qmd` | predictive model: species mean contrasts ~ log habitat breadth + aquatic index + extended larval period + phylogeny (main, same-condition, check, ordinal fits) | written |
+| `05_contrast_predictive_model.qmd` | predictive model: species mean contrasts ~ log habitat breadth + aquatic index + extended larval period + phylogeny (main, same-condition, ordinal, signal and robustness fits; trait screen S1-S8 and alternatives B1-B3, 2026-12-15) | written; screen not yet run |
 | `gam_model_functions.R` | GAM formula and prior builders, shared run settings (copied verbatim into the cluster script) | written |
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
@@ -1290,6 +1350,22 @@ Dated one-liners; the reasoning is in the linked sections.
   loses *P. crucifer*'s narrowed site SD: 0.269 -> 0.260; *P. crucifer* load se inflated with
   n_co_pops = 6) and `05` (all fits refit on the changed responses). The cluster script reads
   the tiers from the jobs file, so it needs no code change. Manuscript: tier table caption.
+- 2026-12-15: predictive model trait screen and alternatives specified before fitting
+  (Downstream models, "Trait screen and alternative models"): 8 single-trait fits (S1-S8) and 3
+  alternatives to the main model (B1 body size for habitat breadth, B2 + body size, B3 + bio1).
+  LOO reported as description, not used to select; the main model stays the main result.
+  Reason: the main model's exclusions rested on reasoning only (correlation, region
+  entanglement); these fits show the data behind them without the bias of post-hoc selection.
+  To be fitted in `05` after the *P. crucifer* refit (its inputs change).
+- 2026-12-15: `05` aligned with the reported fits. Removed: the check fit (co-sampling share as a
+  covariate; slope ~0 in 2026-11-27, and the same-condition and no-time-segregated fits answer
+  the same question more directly) and the same-condition fit on the empirical prevalence logits
+  (replaced estimator; its effect is in `04`), with the superseded signal summary
+  (`05_predictive_signal.csv`) and the comparison plot that used them. Kept and added to the
+  manuscript plan: the ordinal fit, as the sensitivity on the 12-month extended-larval cutoff.
+  *R. luteiventris* left out of the body-size fits (S4, B1, B2), with reference fits on the same
+  30 species for LOO. New exports: `05_predictive_screen_*`, `05_predictive_alternatives_slopes.csv`,
+  `contrast_05_e_screen_loo.csv`; `contrast_05_a` gains the screen and alternative draws.
 
 ## Open questions
 
