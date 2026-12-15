@@ -376,6 +376,20 @@ p_clim = ggplot(species_traits, aes(bio1_temp_mean, bio12_precip_annual, color =
 
 ggsave(file.path(figures_dir, "08_context_climate_by_region.png"), p_clim, width = 8, height = 6)
 p_clim
+
+p_clim_2 = ggplot(species_traits, aes(bio4_temp_seasonality, bio15_precip_seasonality, color = geo_region)) +
+  geom_point(size = 2.5) +
+  geom_text_repel(aes(label = sp_label(taxon_capture)), size = 2.6, fontface = "italic",
+                  max.overlaps = Inf, show.legend = FALSE) +
+  # scale_y_log10() +
+  scale_color_manual(values = group_palette[c("western US", "eastern US", "Panama", "Brazil")]) +
+  labs(x = "temperature seasonality (bio4, degrees C; mean over sites)",
+       y = "precipitation seasonality (bio15, mm; log scale)", color = "region",
+       title = "Species climate by region") +
+  theme_bw(base_size = 10)
+
+ggsave(file.path(figures_dir, "08_context_climate_by_region_2.png"), p_clim_2, width = 8, height = 6)
+p_clim_2
 ```
 
 # B. Within species

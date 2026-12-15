@@ -315,15 +315,16 @@ write_csv(contrast_jobs, file.path(intermediates_dir, "01_contrast_jobs.csv"))
 
 # manuscript export (supplement table of co-sampling and tiers, build_intermediates.Rmd): the
 # included species, with swab counts, the co-sampled units per level for prevalence (>= 5 swabs
-# of each stage) and load (also >= 1 positive of each stage), and the tiers by the rule (main
-# fits; the a. canorus tier A fit is a sensitivity fit)
+# of each stage) and load (also >= 1 positive of each stage), each part's share in co-sampled
+# populations (prevalence: % of swabs; load: % of positive swabs; < 25% -> tier D), and the
+# tiers by the rule (main fits; the a. canorus tier A fit is a sensitivity fit)
 repo_dir = gsub("size_bd_load_analysis", "", here())
 manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
 species_table %>%
   filter(include) %>%
   select(taxon_capture, n_adult, n_subadult, n_pos_adult, n_pos_subadult,
          n_co_pop, n_co_popyear, n_co_event, n_co_load_pop, n_co_load_popyear, n_co_load_event,
-         tier_hu, tier_mu, flag_time_segregated) %>%
+         pct_swabs_in_co_pop, pct_pos_in_co_load_pop, tier_hu, tier_mu, flag_time_segregated) %>%
   write_csv(paste0(manuscript_data_dir, "contrast_01_a_species_cosampling.csv"))
 
 ```

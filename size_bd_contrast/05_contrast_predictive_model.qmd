@@ -35,6 +35,8 @@ In short:
   - *trait screen* (S1-S8, exploratory): one trait + phylogeny each; *alternatives* (B1-B3):
     body size for / with habitat breadth, main + bio1. Specified before fitting (README "Trait
     screen and alternative models", 2026-12-15); loo is descriptive, not used to select
+  - *post hoc* (P1, exploratory, added 2026-12-15 after the screen): main + bio15, a marker of
+    the western US region. Not part of the pre-specified set; reported as post hoc
   - removed 2026-12-15: the check fit (co-sampling share as covariate; same_condition and
     no_time_segregated answer it more directly) and the same-condition fit with empirical
     prevalence logits (the estimator replaced 2026-11-27; its effect is documented in `04`)
@@ -452,7 +454,10 @@ conv_check(fit_no_phylo)
 (loo_phylo = map_dfr(c("prevalence", "load"), function(part) {
   comp = loo_compare(list(with_phylo = loo(predictive_fits$main, resp = part),
                           no_phylo = loo(fit_no_phylo, resp = part)))
-  as_tibble(comp, rownames = "model") %>%
+  # loo >= 2.10 returns a data frame with a model column; older versions a matrix with row names
+  comp = as.data.frame(comp)
+  if (!"model" %in% names(comp)) comp = rownames_to_column(comp, "model")
+  as_tibble(comp) %>%
     transmute(part = part, model, elpd_diff = round(elpd_diff, 2), se_diff = round(se_diff, 2))
 }))
 
@@ -830,6 +835,55 @@ loo_vs = function(fit, ref, name, ref_name) {
 
 ```
 
+# Post hoc: region (bio15)
+Added 2026-12-15, **after** the screen results (README decision log): exploratory, not part of
+the pre-specified set, and reported as post hoc. In the screen, precipitation seasonality (S8)
+was the strongest single trait, but across these species it sorts by region (western US 36-87%,
+Panama / Brazil 43-55%, eastern US 15-19%) and correlates only weakly with the extended larval
+period (r = 0.21). The question: is there a western US signal beyond the main model's traits?
+
+- *P1*: main + bio15_z (per sd), all 31 / 30 species, same priors and settings as main
+- *reading*: a bio15 slope away from 0 = species of the western US region have larger contrasts
+  than the main traits predict (a region / lab / lineage contrast, not a precipitation effect).
+  A main slope that shrinks when bio15 is added is "shared with" the region. Being chosen after
+  the screen, its pd overstates the evidence: read it as a hypothesis for further work
+- *loo*: against main, descriptive only, as for the alternatives
+
+```{r}
+#| fig-height: 6
+#| fig-width: 11
+
+fit_posthoc_bio15 = fit_predictive(make_mvbf(paste(rhs_main, "+ bio15_z")), data_main,
+                                   "predictive_posthoc_P1_plus_bio15")
+conv_check(fit_posthoc_bio15)
+
+posthoc_draws = get_slopes(fit_posthoc_bio15, "posthoc_P1_plus_bio15")
+
+(posthoc_summary = summarise_slopes(bind_rows(get_slopes(predictive_fits$main, "main"),
+                                              posthoc_draws), fit) %>%
+    arrange(part, term, fit))
+
+bind_rows(get_slopes(predictive_fits$main, "main"), posthoc_draws) %>%
+  mutate(fit = factor(fit, levels = c("posthoc_P1_plus_bio15", "main")),
+         part = factor(part, levels = c("prevalence", "load"))) %>%
+  ggplot(aes(x = value, y = term, color = fit)) +
+  stat_pointinterval(.width = c(0.5, 0.95), position = position_dodge(width = 0.6)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  facet_wrap(~ part, scales = "free_x") +
+  labs(x = "change in the mean contrast (median, 50 / 95%)", y = NULL, color = "fit",
+       subtitle = "post hoc: main + bio15 (western US region marker), per sd") +
+  theme_classic()
+
+# H2 with the region marker added: how much clade structure is left after traits + region
+(posthoc_signal = bind_rows(signal_draws_of(predictive_fits$main, "main (traits)"),
+                            signal_draws_of(fit_posthoc_bio15, "posthoc_P1_plus_bio15")) %>%
+    summarise_metric())
+
+# loo against main (descriptive)
+(posthoc_loo = loo_vs(fit_posthoc_bio15, predictive_fits$main, "posthoc_P1_plus_bio15", "main"))
+
+```
+
 # Figures
 ## Contrasts on the phylogeny
 ```{r}
@@ -982,23 +1036,29 @@ write_csv(screen_summary, file.path(intermediates_dir, "05_predictive_screen_slo
 write_csv(screen_signal, file.path(intermediates_dir, "05_predictive_screen_signal.csv"))
 write_csv(alt_summary, file.path(intermediates_dir, "05_predictive_alternatives_slopes.csv"))
 write_csv(bind_rows(screen_loo, alt_loo), file.path(intermediates_dir, "05_predictive_screen_loo.csv"))
+# post hoc region fit (P1): slopes, H2 and loo, kept apart from the pre-specified outputs
+write_csv(bind_rows(posthoc_summary %>% mutate(type = "slope"),
+                    posthoc_signal %>% rename(term = metric) %>% mutate(type = "signal")),
+          file.path(intermediates_dir, "05_predictive_posthoc_bio15.csv"))
+write_csv(posthoc_loo, file.path(intermediates_dir, "05_predictive_posthoc_loo.csv"))
 
 # manuscript inputs (replace unified_05_a / unified_05_b; enabled 2026-11-27):
 #   contrast_05_a_slope_draws    trait slope draws, every fit (main, ordinal, same-condition,
 #                                matched, without time-segregated species, screen S1-S8,
-#                                alternatives B1-B3)
+#                                alternatives B1-B3, post hoc P1; fit names mark which is which)
 #   contrast_05_b_signal_summary phylogenetic signal (prior, phylo-only, main) and the
 #                                prevalence - load correlations (phylogenetic, total)
 #   contrast_05_c_slope_summary  slope summaries of every fit (median, 50 / 95%, pd)
 #   contrast_05_d_responses      per-species responses (stage 1 and same-condition) with traits
-#   contrast_05_e_screen_loo     loo of the screen (vs phylogeny only) and alternatives (vs main)
+#   contrast_05_e_screen_loo     loo of the screen (vs phylogeny only), alternatives and post hoc
+#                                P1 (vs main)
 repo_dir = gsub("size_bd_load_analysis", "", here())
 manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
 
 all_slope_draws = bind_rows(slope_draws,
                             get_slopes(fit_matched, "main_matched"),
                             get_slopes(fit_no_tseg, "main_no_time_segregated"),
-                            screen_draws, alt_draws)
+                            screen_draws, alt_draws, posthoc_draws)
 write_parquet(all_slope_draws, paste0(manuscript_data_dir, "contrast_05_a_slope_draws.parquet"))
 write_csv(bind_rows(signal_compare_summary, total_cor_summary),
           paste0(manuscript_data_dir, "contrast_05_b_signal_summary.csv"))
@@ -1010,6 +1070,7 @@ write_csv(bind_rows(responses_main %>% mutate(source = "stage 1"),
                                         adult_svl_mm, bio1, bio4, bio12, bio15),
                       by = "taxon_capture"),
           paste0(manuscript_data_dir, "contrast_05_d_responses.csv"))
-write_csv(bind_rows(screen_loo, alt_loo), paste0(manuscript_data_dir, "contrast_05_e_screen_loo.csv"))
+write_csv(bind_rows(screen_loo, alt_loo, posthoc_loo),
+          paste0(manuscript_data_dir, "contrast_05_e_screen_loo.csv"))
 
 ```
