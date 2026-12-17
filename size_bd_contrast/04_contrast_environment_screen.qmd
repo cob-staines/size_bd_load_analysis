@@ -28,8 +28,13 @@ What this can and cannot say:
   seasonality, centered within species. Their slopes rest on species with co-sampled events at
   several sites in different climates (mostly the data-rich *Rana*).
 
+Anomaly comparison (option 2, added 2026-12-16; section "Anomaly comparison"): the environment
+model refitted with the raw weather terms replaced by weather anomalies (from `10`) plus day of
+year, on the same events, to ask whether the screen's associations survive once season is removed.
+
 Run order: `00b_model_data.Rmd` (model data), `00c_site_climate.Rmd`
-(site climate), `01_contrast_tiers.Rmd` (species table), then this script. Fits are small (hundreds of rows) and cached with `file =`.
+(site climate), `01_contrast_tiers.Rmd` (species table), then this script. The anomaly
+comparison also needs `10_contrast_weather_anomaly.Rmd` (`10_anomaly_events.csv`). Fits are small (hundreds of rows) and cached with `file =`.
 
 # Setup
 ```{r}
@@ -587,6 +592,163 @@ binomial_draws %>%
 
 ```
 
+# Anomaly comparison
+```{r}
+#| fig-height: 6
+#| fig-width: 10
+
+# option 2 (README "Weather anomalies"; decision log 2026-12-16). the screen's weather terms are raw
+# lags, which move with when in the season (and in which part of the season, each year) an event
+# was sampled. here the same model is fitted twice on the same events:
+#   raw      the environment model above (env_formula, screen_priors), refitted on the matched
+#            events only
+#   anomaly  the same structure and priors, with the four weather terms built from anomalies
+#            (pre-sampling window minus the cell's day-of-year normal; 10) instead of raw lags,
+#            plus day of year split the same way (within season, between years), per 10 days.
+#            the within-season day-of-year slope varies by species, like the within-season
+#            weather slopes (seasonal patterns differ between species); the between-year one is
+#            shared, like the between-year weather slopes
+# matched events: this script's co-sampled events whose swabs all have a usable anomaly (cells with
+# >= 3 cached years). same events, so any change in a slope between the two fits comes from the
+# covariates, not the data. empirical contrasts, so no shrinkage from stage 1 (the main caveat of
+# the per-draw regressions in 10).
+# reading rule, fixed before the run: the screen's between-year temperature slope for load is
+# "reproduced" only if the anomaly fit's 95% interval excludes 0 with the same sign as the raw fit;
+# otherwise "not reproduced". everything else: median, 50 / 95% intervals and pd, as above.
+
+event_anomalies = read_csv(file.path(intermediates_dir, "10_anomaly_events.csv"),
+                           show_col_types = FALSE) %>%
+  filter(usable) %>%
+  select(taxon_capture, pop_year_event, temp_anom, precip_anom, doy)
+
+# the within / between-year split, computed exactly as for the raw terms above (over all events
+# with a usable anomaly, single-stage ones included, so they help define the site-year and site
+# references). day of year per 10 days
+anomaly_split = events %>%
+  select(taxon_capture, population, pop_year, pop_year_event) %>%
+  inner_join(event_anomalies, by = c("taxon_capture", "pop_year_event")) %>%
+  group_by(taxon_capture, pop_year) %>%
+  mutate(temp_py = mean(temp_anom), precip_py = mean(precip_anom), doy_py = mean(doy)) %>%
+  group_by(taxon_capture, population) %>%
+  mutate(temp_pop = mean(temp_py), precip_pop = mean(precip_py), doy_pop = mean(doy_py)) %>%
+  ungroup() %>%
+  transmute(taxon_capture, pop_year_event,
+            anom_temp_within = temp_anom - temp_py, anom_precip_within = precip_anom - precip_py,
+            anom_temp_year = temp_py - temp_pop, anom_precip_year = precip_py - precip_pop,
+            doy_within = (doy - doy_py) / 10, doy_year = (doy_py - doy_pop) / 10)
+
+# the anomaly data carry the anomalies under the raw terms' names, so the formula and priors are
+# the screen's own (plus day of year); the model column in the outputs tells the two apart
+match_events = function(ev) {
+  matched = ev %>% inner_join(anomaly_split, by = c("taxon_capture", "pop_year_event"))
+  list(raw = matched,
+       anomaly = matched %>%
+         mutate(temp_within = anom_temp_within, precip_within = anom_precip_within,
+                temp_year = anom_temp_year, precip_year = anom_precip_year))
+}
+prev_matched = match_events(prev_events)
+load_matched = match_events(load_events)
+
+# events kept per species (matched / all co-sampled), per part
+bind_rows(prevalence = full_join(count(prev_events, taxon_capture, name = "all"),
+                                 count(prev_matched$raw, taxon_capture, name = "matched"),
+                                 by = "taxon_capture"),
+          load = full_join(count(load_events, taxon_capture, name = "all"),
+                           count(load_matched$raw, taxon_capture, name = "matched"),
+                           by = "taxon_capture"),
+          .id = "part") %>%
+  mutate(matched = replace_na(matched, 0L)) %>%
+  arrange(part, desc(all))
+
+anomaly_formula = bf(contrast | se(se, sigma = TRUE) ~ 1 + temp_within + precip_within + temp_year +
+                       precip_year + doy_within + doy_year +
+                       (1 + temp_within + precip_within + doy_within | taxon_capture) +
+                       (1 | taxon_capture:population))
+anomaly_priors = function(intercept_sd) {
+  screen_priors(TRUE, intercept_sd) +
+    set_prior("exponential(2)", class = "sd", group = "taxon_capture", coef = "doy_within")
+}
+
+anomaly_fits = list(
+  prevalence_raw     = fit_screen(env_formula, prev_matched$raw, screen_priors(TRUE, 2),
+                                  "screen_prevalence_raw_matched"),
+  prevalence_anomaly = fit_screen(anomaly_formula, prev_matched$anomaly, anomaly_priors(2),
+                                  "screen_prevalence_anomaly"),
+  load_raw           = fit_screen(env_formula, load_matched$raw, screen_priors(TRUE, 3),
+                                  "screen_load_raw_matched"),
+  load_anomaly       = fit_screen(anomaly_formula, load_matched$anomaly, anomaly_priors(3),
+                                  "screen_load_anomaly"))
+
+map_dfr(anomaly_fits, conv_check, .id = "fit")
+
+# population-level slopes, raw vs anomaly (temperature per deg C, precipitation per doubling, day
+# of year per 10 days)
+anomaly_slope_draws = imap_dfr(anomaly_fits, function(fit, name) {
+  as_draws_df(fit, variable = "^b_(temp|precip|doy)_", regex = TRUE) %>%
+    as_tibble() %>%
+    select(starts_with("b_")) %>%
+    pivot_longer(everything(), names_to = "term", values_to = "value") %>%
+    mutate(part = sub("_(raw|anomaly)$", "", name), model = sub("^.*_", "", name),
+           term = sub("^b_", "", term))
+})
+
+(anomaly_slope_summary = anomaly_slope_draws %>%
+  group_by(part, model, term) %>%
+  summarise(median = median(value),
+            lower_50 = quantile(value, 0.25), upper_50 = quantile(value, 0.75),
+            lower_95 = quantile(value, 0.025), upper_95 = quantile(value, 0.975),
+            pd = max(mean(value > 0), mean(value < 0)), .groups = "drop") %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(part, term, desc(model)))
+
+# the reading rule: between-year temperature slope for load
+(anomaly_reading = anomaly_slope_summary %>%
+  filter(part == "load", term == "temp_year") %>%
+  select(model, median, lower_95, upper_95) %>%
+  pivot_wider(names_from = model, values_from = c(median, lower_95, upper_95)) %>%
+  mutate(reading = if_else((lower_95_anomaly > 0 | upper_95_anomaly < 0) &
+                             sign(median_anomaly) == sign(median_raw),
+                           "reproduced", "not reproduced")))
+
+dodge = position_dodge(width = 0.5)
+anomaly_slope_summary %>%
+  filter(term %in% c("temp_within", "precip_within", "temp_year", "precip_year")) %>%
+  mutate(model = factor(model, levels = c("raw", "anomaly")),
+         part = factor(part, levels = c("prevalence", "load"))) %>%
+  ggplot(aes(y = term, color = model)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_linerange(aes(xmin = lower_95, xmax = upper_95), position = dodge) +
+  geom_linerange(aes(xmin = lower_50, xmax = upper_50), linewidth = 1.2, position = dodge) +
+  geom_point(aes(x = median), position = dodge) +
+  scale_color_manual(values = c(raw = "grey55", anomaly = "black")) +
+  facet_wrap(~ part, scales = "free_x") +
+  labs(x = "change in the subadult - adult contrast (per deg C / per doubling)", y = NULL,
+       color = NULL,
+       subtitle = paste("same events; raw = raw lags, anomaly = anomalies + day of year;",
+                        "*_within = within season, *_year = between years at a site")) +
+  theme_classic() +
+  theme(legend.position = "bottom")
+
+# event-level sd (sigma) and site sd in the two fits: how much contrast variation each set of
+# covariates leaves (separate fits: compare summaries, not paired draws)
+(anomaly_variance = imap_dfr(anomaly_fits, function(fit, name) {
+  posterior_summary(fit, variable = c("sigma", "sd_taxon_capture:population__Intercept"),
+                    probs = c(0.025, 0.975)) %>%
+    as_tibble(rownames = "parameter") %>%
+    mutate(fit = name)
+}) %>%
+  separate(fit, into = c("part", "model"), sep = "_") %>%
+  select(part, model, parameter, Estimate, Q2.5, Q97.5) %>%
+  arrange(part, parameter, desc(model)))
+
+# out-of-sample comparison on the same events (descriptive, as above)
+map(c(prevalence = "prevalence", load = "load"), function(p) {
+  loo_compare(list(raw = loo(anomaly_fits[[paste0(p, "_raw")]]),
+                   anomaly = loo(anomaly_fits[[paste0(p, "_anomaly")]])))
+})
+
+```
+
 # Export
 ```{r}
 write_csv(same_condition_contrasts, file.path(intermediates_dir, "04_same_condition_species_contrasts.csv"))
@@ -595,5 +757,7 @@ write_csv(binomial_contrasts, file.path(intermediates_dir, "04_binomial_prevalen
 write_csv(binomial_compare, file.path(intermediates_dir, "04_prevalence_estimator_compare.csv"))
 write_csv(slope_summary, file.path(intermediates_dir, "04_environment_screen_slopes.csv"))
 write_csv(variance_explained, file.path(intermediates_dir, "04_environment_screen_variance.csv"))
+write_csv(anomaly_slope_summary, file.path(intermediates_dir, "04_anomaly_screen_slopes.csv"))
+write_csv(anomaly_variance, file.path(intermediates_dir, "04_anomaly_screen_variance.csv"))
 
 ```

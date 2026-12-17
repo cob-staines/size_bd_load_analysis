@@ -597,7 +597,23 @@ sd_ratio_draws = level_draws %>%
   group_by(job, part, .draw) %>%
   mutate(sd_ratio = sd / sd_intercept,
          share_intercept_same_levels = sd_intercept^2 / sum(sd_intercept^2)) %>%
-  ungroup()
+  ungroup() %>%
+  # subadult vs adult sd at each level (Q3; added 2026-12-16). with stage_c = -0.5 adult /
+  # +0.5 subadult, a unit's deviation for each age class is
+  #   subadult = u_intercept + u_contrast / 2,   adult = u_intercept - u_contrast / 2
+  # so, with tau0 = intercept sd, tau1 = contrast sd, rho = their correlation,
+  #   var(subadult) = tau0^2 + tau1^2 / 4 + rho * tau0 * tau1
+  #   var(adult)    = tau0^2 + tau1^2 / 4 - rho * tau0 * tau1
+  # the ratio sd_subadult / sd_adult restates the intercept - contrast correlation on a readable
+  # scale: > 1 = subadult infection varies more across units than adult infection (the same thing
+  # as a positive correlation), < 1 = adult infection varies more. per draw, so it carries the joint
+  # uncertainty of tau0, tau1 and rho. not to be confused with sd_ratio above (contrast sd /
+  # intercept sd). a ratio near 1 is expected whenever the contrast sd is small next to the
+  # intercept sd, whatever rho is: near 1 then means "the gap varies little", not "no relation".
+  # prevalence on the -hu logit scale (intercept and contrast both flipped, so rho is unchanged).
+  mutate(sd_subadult = sqrt(sd_intercept^2 + sd^2 / 4 + cor * sd_intercept * sd),
+         sd_adult = sqrt(sd_intercept^2 + sd^2 / 4 - cor * sd_intercept * sd),
+         age_sd_ratio = sd_subadult / sd_adult)
 
 sd_ratio_summary = sd_ratio_draws %>%
   group_by(job, part, level) %>%
@@ -605,6 +621,11 @@ sd_ratio_summary = sd_ratio_draws %>%
             sd_ratio_lower_95 = quantile(sd_ratio, 0.025),
             sd_ratio_upper_95 = quantile(sd_ratio, 0.975),
             share_intercept_same_levels_median = median(share_intercept_same_levels),
+            sd_subadult_median = median(sd_subadult),
+            sd_adult_median = median(sd_adult),
+            age_sd_ratio_median = median(age_sd_ratio),
+            age_sd_ratio_lower_95 = quantile(age_sd_ratio, 0.025),
+            age_sd_ratio_upper_95 = quantile(age_sd_ratio, 0.975),
             .groups = "drop")
 
 level_summary = level_draws %>%
@@ -1082,6 +1103,21 @@ p_cor
             excludes_0 = cor_lower_95 > 0 | cor_upper_95 < 0,
             sd_label) %>%
   arrange(part, level, job_label))
+
+# the same correlations restated as subadult sd / adult sd per level (see sd_ratio_draws in
+# "Summaries"): > 1 = subadult infection varies more across units than adult infection. sds on
+# the logit (prevalence) or ln load (load) scale. sorted by the ratio, so the levels where the age
+# classes differ most in variability come first
+(age_sd_ratio_table = level_summary %>%
+  filter(level != "all") %>%
+  inner_join(job_info %>% filter(variant == "main") %>% select(job, job_label), by = "job") %>%
+  arrange(part, desc(age_sd_ratio_median)) %>%
+  transmute(job_label, part, level = level_labels[as.character(level)],
+            sd_subadult = round(sd_subadult_median, 2), sd_adult = round(sd_adult_median, 2),
+            age_sd_ratio = fmt_ci(age_sd_ratio_median, age_sd_ratio_lower_95, age_sd_ratio_upper_95),
+            excludes_1 = age_sd_ratio_lower_95 > 1 | age_sd_ratio_upper_95 < 1,
+            cor = fmt_ci(cor_median, cor_lower_95, cor_upper_95),
+            sd_label))
 
 ```
 

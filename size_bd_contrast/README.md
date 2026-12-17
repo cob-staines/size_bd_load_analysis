@@ -124,8 +124,10 @@ Stage 2 (Downstream models):
   at the levels of Q2: long-term site climate (site), between-year weather deviations
   (site-year), within-season weather deviations (event). Environment screen only (empirical
   contrasts of co-sampled events, `04`); the associations are seasonal-environmental (raw lags),
-  not weather effects, which would need a climatology / anomaly split. The per-species
-  moderation fits (option B) are not part of the question.
+  not weather effects, which would need a climatology / anomaly split. That split is tested
+  for 2-4 data-rich species in `10_contrast_weather_anomaly.Rmd` (anomaly test, 2026-12-16;
+  "Weather anomalies" under Downstream models). The per-species moderation fits (option B) are
+  not part of the question.
 - **Q6. Finer size resolution.** For data-rich species, how do prevalence and load change across
   the post-metamorph size range, and where do metamorphs sit relative to it? (GAM; read
   qualitatively, each curve as informed as the species' stage 1 contrast)
@@ -175,11 +177,19 @@ the same question as a tier A one).
   Sierra Nevada resilience-trajectory classification is not used here (likely a separate paper).
 - **Q3. Contrast and infection intensity.** Intercept-contrast correlations at every modeled
   level for all species in a supplement table; the results text names only those whose 95%
-  interval excludes 0: *R. sierrae* event level (load 0.77 [0.66, 0.85], prevalence 0.77
-  [0.56, 0.89]) and site-year prevalence (0.63 [0.06, 0.83]); *R. muscosa* site-level load (0.64
-  [0.07, 0.92]). Contrasting example within tier A: *R. sierrae* vs *R. cascadae* (informed SDs,
-  correlations near 0). Elsewhere the correlations are mostly prior (LKJ(2)). Part of each
-  species' story, not a general pattern.
+  interval excludes 0, restated as subadult sd / adult sd at that level (`age_sd_ratio` in `03`;
+  a positive correlation is the same thing as subadult infection varying more across units than
+  adult infection, since cov(midpoint, difference) = (var subadult - var adult) / 2). Informed:
+  *R. sierrae* event level (data-dominated contrast sds), load 0.77 [0.66, 0.85] (subadult /
+  adult sd 2.54 [2.11, 3.04]), prevalence 0.77 [0.56, 0.89] (1.93 [1.47, 2.53]). Intervals
+  excluding 0 at mostly-prior contrast sds, reported with that caveat: *R. sierrae* site-year
+  prevalence 0.63 [0.06, 0.83] (1.61 [1.01, 2.14]); *R. muscosa* site-level load 0.64 [0.07,
+  0.92] (1.50 [1.02, 2.31]). Contrasting example within tier A: *R. cascadae*, whose contrast
+  sds are narrowed but small (0.16-0.78), so its correlations (-0.37 to 0.39) span most of the
+  LKJ(2) prior (95% about -0.81 to 0.82): not informed, rather than "near 0" (wording corrected
+  2026-12-16). Elsewhere the correlations are mostly prior. Event intercepts also carry season,
+  so "events with more infection" is not given a cause. Part of each species' story, not a
+  general pattern.
 - **Q4. Across species.** One table with two sets of columns, phylogeny only and phylogeny +
   traits: H2 (prevalence, load), the prevalence - load correlation, and in the second set the
   trait slopes (extended larval period, log habitat breadth, aquatic index). LOO (no gain from the
@@ -213,6 +223,9 @@ the same question as a tier A one).
     mix, overall Bd) and where each is measured
   - also at hand: the season and year plots of `03`, `08` B, the flags and the same-condition
     estimators (`04`). The pooled environment screen (`04`) is no longer the Q5 answer.
+  - weather (2026-12-16): one supporting sentence in the text plus a supplement figure, from the
+    anomaly test (`10`, Downstream models "Weather anomalies") and the anomaly comparison
+    (`04`, option 2). Option 3 (stage 1 moderation refits) not pursued.
 - **Q6. Finer size resolution.** GAM curves (prevalence and load) for selected species, read
   against the stage contrasts. Nuance: no stage term, so a change at the SVL cutoff can only
   show as a smooth bend (read with the wiggliness power-scaling, `06_gam_powerscale.csv`); the
@@ -887,6 +900,9 @@ question. What remains is whether the *contrast* changes with conditions, asked 
     sampling se dominates), so variance explained cannot be read.
   - all seasonal-environmental (raw lags; site-year means also shift with when in the season a
     year was sampled), not weather effects.
+  - superseded for weather (2026-12-16): with anomalies and day of year on the same events, the
+    load between-year temperature slope is not reproduced (+0.27 -> +0.03; "Anomaly comparison"
+    below). The prevalence between-year precipitation slope persists (-0.11 -> -0.12, pd 0.97).
 - *Per-species moderation fits* (option B; on hold since 2026-11-26), if pursued: stage 1 refits adding `stage_c x`
   within-site-year weather deviations (main effects absorbed by the event intercepts), only for
   parts whose contrast varies at that level (tier A for weather; tiers A-C for site climate), so
@@ -920,6 +936,107 @@ question. What remains is whether the *contrast* changes with conditions, asked 
 
   A weather interpretation (Q5) needs a climatology / anomaly split (multi-year site x
   day-of-year normals).
+
+**Weather anomalies** (Q5, `10_contrast_weather_anomaly.Rmd`; planned 2026-12-16; first run the
+same day, revised after its pre-checks, rerun 2026-12-16; results below).
+Season is taken as inseparable from behaviour and phenology (basking, hibernation, food, cohort
+timing), so it is removed by construction: within a population, at the same time of year, do
+years (and events) with warmer or wetter pre-sampling conditions have a different contrast? No
+refit: per-draw least squares on the cached `03` unit contrasts. Fixed before the run:
+
+- *anomaly*: the model data's two windows only (30-day mean daily max temperature; 10-day
+  precipitation, log2(mm + 1)) minus a per-cell normal: 6 annual harmonics over every cached day
+  (each site's cache is continuous from a year before its first sample to its last). Cells need
+  >= 3 cached years. Unit anomaly = mean over its swabs.
+- *assumption*: CHIRTS (through 2016) and CHIRTS-ERA5 (from 2017) are one temperature series
+  (CHIRTS-ERA5 was built to extend CHIRTS). The per-cell step at the switch is kept as a
+  diagnostic only: median +0.52 deg C across cells, which also contains any real 2004-16 vs
+  2017-25 difference. The calendar-year set absorbs a trend within a population, not a step.
+- *targets*: primary *R. muscosa* load population-year (contrast sd data-dominated, 1.66),
+  *R. sierrae* both components at event (data-dominated; Q3) and population-year; secondary
+  *R. cascadae*, *R. clamitans* at the levels their tiers model. Co-sampled units in groups
+  (population, or population-year for events) with >= 2 of them; >= 5 population-years / 10
+  events per target (the tier rule's counts).
+- *regression*: unit contrasts and anomalies centered within groups (the cached contrasts include
+  their parent levels), both anomalies jointly, per draw: slope, R2 (share of within-group
+  variation tracked). Covariate sets: `main` (anomalies), `plus_doy` (+ day of year, centered
+  within group), `plus_year` (+ day of year + calendar year; population-years). Reported with the regression's own sampling noise added (t, residual df),
+  the honest spread with few units. Same fits on the intercepts (overall Bd: conditions moving Bd
+  vs moving the gap). Sensitivity: calendar year added (population-years; trends such as warming
+  or recovery). Shrinkage biases slopes toward 0.
+- *placebo*: anomalies shuffled within groups (1000 times), slope of the posterior-mean contrasts
+  (equal to the posterior-mean slope, since slopes are linear in the contrasts).
+- *reading rule*: "tracks pre-sampling conditions" only if the 95% interval (with sampling noise)
+  excludes 0 and the posterior-mean slope is beyond the placebo's 95th percentile of |slope|, in
+  both `main` and `plus_doy`;
+  otherwise "no detectable association", read with the bias toward 0 and the anomaly spread
+  (pre-checks: within-group anomaly sd, correlation with year and day of year). (The plan said
+  the posterior median; the mean is used because the placebo is exact for it.)
+- *not covered*: year-level drivers that are not weather (epizootic phase, cohort strength); for
+  *R. muscosa* an epizootic / enzootic split would need a classification table (none in this
+  repo). A post-sampling-window placebo would need the cache extended past each site's last
+  sample.
+
+Results (`10`, rerun 2026-12-16; 6-harmonic normal, one temperature series; slopes with sampling
+noise, `main` -> `plus_doy`):
+
+- *pre-checks*: all 13 targets have enough units (*R. clamitans* restored). Within-group
+  temperature anomaly sd 1.0-1.6 deg C, except *R. clamitans* population-years (~0.5, little
+  power). The normal fits (monthly mean anomaly within 0.09 deg C), yet within populations later
+  years carry cooler anomalies (-0.34 to -0.41, *R. sierrae*, *R. cascadae*) and *R. sierrae*
+  events warmer and wetter ones (+0.29 to +0.44): survey timing follows the weather, so
+  `plus_doy` is needed. Temperature anomaly vs calendar year within populations +0.37
+  (*R. sierrae*, *R. muscosa*: the 2017 step and warming).
+- *contrast*: none of 66 slopes meets the rule, in any set. *R. sierrae* between years an
+  informative null: load temperature -0.01 [-0.27, 0.23] -> -0.02 [-0.32, 0.24] per deg C,
+  prevalence 0.07 -> 0.10 [-0.27, 0.51]; R2 <= 0.10. *R. cascadae* slopes within +/- 0.11.
+  *R. sierrae* event slopes shrink once day of year is in (prevalence temperature 0.26 -> 0.14,
+  precipitation 0.16 -> 0.01; load precipitation 0.24 -> 0.11): they were timing. Day of year
+  itself: *R. sierrae* prevalence contrast +0.017 per day within site-years (placebo share 0.001;
+  the late-season subadult surge). Nearest miss: *R. muscosa* load precipitation +0.49 [-0.37,
+  1.57] -> +0.56 [-0.40, 1.58] (placebo share 0.050; 20 site-years in 8 sites). Calendar year
+  moves no anomaly slope much.
+- *overall infection (intercepts)*: *R. cascadae* load among positives lower in warmer years in
+  every set: -0.33 [-0.64, -0.00] -> -0.34 [-0.65, -0.01] (plus year -0.45 [-0.80, -0.07]);
+  placebo share <= 0.001; R2 ~0.25. Its contrast does not move, so warm years lower both age
+  classes together. *R. sierrae* event intercepts rise with the anomalies only without day of
+  year.
+- *reading for Q5*: within species, the age gap does not detectably follow year-to-year or
+  event-to-event weather once season is removed; where there is power, more than ~0.3 log units
+  per deg C is ruled out, against year-level contrast sds of ~0.75. Where weather matters
+  (*R. cascadae* load) it moves overall infection, not the gap. Caveats: shrinkage (bias toward
+  0), modest anomaly ranges, little power for *R. clamitans* and *R. muscosa*, and the day-of-year
+  control may absorb weather effects that act through timing.
+
+**Anomaly comparison** (option 2, `04` section "Anomaly comparison"; planned and run 2026-12-16;
+results below). The screen's environment model refitted twice on the same events: *raw* (as above) and
+*anomaly* (the four weather terms from `10`'s anomalies, split within season / between years as
+the raw ones, plus day of year split the same way, per 10 days; within-season day-of-year slope
+species-varying, between-year shared; same priors plus exponential(2) on the day-of-year slope
+sd). Events: co-sampled events whose swabs all have a usable anomaly (`10_anomaly_events.csv`,
+every included species). Empirical contrasts, so no shrinkage from stage 1; same events, so a
+change in a slope comes from the covariates. Reading rule, fixed before the run: the screen's
+between-year temperature slope for load is "reproduced" only if the anomaly fit's 95% interval
+excludes 0 with the raw fit's sign; otherwise "not reproduced". The rest is reported as in the
+screen (median, 50 / 95%, pd; sigma and site sd; loo on the same events, descriptive).
+
+Results (run 2026-12-16; 423 of 442 prevalence events, 17 species; 219 of 229 load events, 12
+species; all four fits R-hat 1.00, no divergences, ESS > 1000). Raw (same events) -> anomaly:
+
+- *reading rule*: load between-year temperature +0.27 [0.06, 0.47] (pd 0.99; the screen's
+  +0.28) -> +0.03 [-0.26, 0.32] (pd 0.58): **not reproduced**. Load within-season temperature
+  +0.14 -> +0.03; within-season day of year takes part of it (+0.15 per 10 days [-0.06, 0.35],
+  pd 0.93). The screen's load association was seasonal timing, as in `10`.
+- prevalence between-year precipitation persists: -0.11 [-0.23, 0.02] -> -0.12 [-0.26, 0.01],
+  pd 0.97 in both (smaller gap in wetter-than-normal years). Not a pre-set comparison, interval
+  includes 0, a slope shared across 17 species, and absent in *R. sierrae* in `10` (-0.00
+  [-0.24, 0.23]): the one weak candidate, not a finding. Prevalence between-year day of year
+  -0.08 per 10 days [-0.14, -0.02] (pd 0.996; later-sampled years, smaller gap): seasonal.
+- variance: event-level sd and site sd unchanged between the fits (load sigma 1.67 -> 1.63,
+  prevalence 0.25 -> 0.24): neither set of covariates explains contrast variation.
+- *reading for Q5* (both checks): within species, the subadult - adult gap shows no detectable
+  sensitivity to pre-sampling weather once seasonal timing is removed; the one weather
+  association meeting the rule is with overall load in *R. cascadae* (both age classes together).
 
 **Same-condition prevalence estimators** (`04`, 2026-11-26/27). Three ways to estimate a
 species' prevalence contrast from its co-sampled events, compared with stage 1:
@@ -1014,12 +1131,13 @@ species).
 | `02_contrast_modeling.qmd` | formula and priors by tier, prior validation, local timing, fit / load, model checks | written |
 | `r-brms-contained/size_bd_contrast_modeling.R` + `hpc/` | cluster fits, one job per array index (`hpc/submit_size_bd_contrast.sh` submits the four resource groups) | written |
 | `03_contrast_analysis.Rmd` | stage 1 results (mean contrasts, contrast sds, sign consistency, variance shares, group contrasts), consistency checks, exports for the downstream models | written |
-| `04_contrast_environment_screen.qmd` | environment screen: empirical contrasts of co-sampled events vs within-season and between-year weather, and long-term site climate (Downstream models) | written, run (weather and site models) |
+| `04_contrast_environment_screen.qmd` | environment screen: empirical contrasts of co-sampled events vs within-season and between-year weather, and long-term site climate (Downstream models) | written, run (weather and site models); anomaly comparison (option 2) added and run 2026-12-16; writes `04_anomaly_screen_slopes.csv`, `04_anomaly_screen_variance.csv` |
 | `05_contrast_predictive_model.qmd` | predictive model: species mean contrasts ~ log habitat breadth + aquatic index + extended larval period + phylogeny (main, same-condition, ordinal, signal and robustness fits; trait screen S1-S8 and alternatives B1-B3, 2026-12-15) | run 2026-12-15 |
 | `gam_model_functions.R` | GAM formula and prior builders, shared run settings (copied verbatim into the cluster script) | written |
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
+| `10_contrast_weather_anomaly.Rmd` | Q5 anomaly test (Downstream models, "Weather anomalies"): per-cell day-of-year normals from the weather cache, unit anomalies, per-draw within-group regressions of cached `03` unit contrasts and intercepts with a within-group placebo; no models; writes `10_anomaly_cells.csv`, `10_anomaly_units.csv`, `10_anomaly_prechecks.csv`, `10_anomaly_slopes.csv`, `10_anomaly_events.csv` (per-event anomalies, every included species, for `04`), figures `10_anomaly_*.png` (contrast and intercept slopes, normals check, scatter) | run 2026-12-16 (events export and intercept figure added after; rerun before `04`) |
 | `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
 | `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
 | `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
@@ -1461,6 +1579,46 @@ Dated one-liners; the reasoning is in the linked sections.
   `05` rerun. Numbers updated (Downstream models, "Results"); main slopes within 0.02 of the
   earlier rerun. The screen's loo now shows several single-trait fits worse than phylogeny only
   by >= 2 se (small differences, small se); none better. P1 results added.
+- 2026-12-16: Q3 restated as subadult sd / adult sd per level (`03` "Summaries",
+  `age_sd_ratio`; derived from cached draws, no refit), a readable equivalent of the intercept -
+  contrast correlation. *R. cascadae* described as uninformed on Q3 (intervals span most of the
+  LKJ(2) prior), not as "correlations near 0".
+- 2026-12-16: Q5 anomaly test planned and written (`10_contrast_weather_anomaly.Rmd`; Downstream
+  models, "Weather anomalies"): season removed by day-of-year normals, the comparison is between
+  years (and events) of the same population at the same time of year. Windows (the model data's
+  two), normal (3 harmonics + product offset, cached years), targets, unit minimums and the
+  reading rule fixed before the run. No refit; option B stays on hold unless this shows a signal.
+- 2026-12-16 (later): `10` revised after its first run, from the pre-checks and a weather-only
+  check of the normal, not from the slopes (none met the rule; one intercept did):
+  - CHIRTS and CHIRTS-ERA5 treated as one series (stated assumption; step median +0.52 deg C, a
+    diagnostic). The source offset, and dropping cells with < 1 year on one side of the 2017
+    switch, had removed every *R. clamitans* cell and 27 of 149 cells.
+  - the anomaly was not free of season (temperature vs day of year -0.33 to -0.41 within
+    populations; precipitation vs day of year +0.46 to +0.51 within *R. sierrae* site-years).
+    The 3-harmonic normal left monthly means off by up to 0.58 deg C over all cached days; 6
+    harmonics bring every month within 0.09. Survey timing also appears to follow the weather,
+    so day of year (centered within group) is added as covariate set `plus_doy`; a slope must
+    meet the rule in both `main` and `plus_doy`.
+  - pre-check bug fixed (temperature - year correlation was NA).
+  - first-run readings, for the record: no contrast slope met the rule; *R. sierrae* between
+    years an informative null (load temperature -0.03 [-0.31, 0.21] per deg C, R2 <= 0.08);
+    nearest miss *R. muscosa* load precipitation +0.42 [-0.34, 1.40] (placebo share 0.051);
+    *R. cascadae* load intercept lower in warmer years, -0.39 [-0.71, -0.09], placebo share 0.
+- 2026-12-16 (rerun): `10` results recorded (Downstream models, "Weather anomalies"): no contrast
+  slope meets the rule; *R. sierrae* between years an informative null; the first run's
+  *R. sierrae* event slopes were timing (they shrink with day of year); *R. cascadae* load
+  intercept lower in warmer years in every set. Q5 weather: one supporting sentence plus a
+  supplement figure. Option 2 (anomaly comparison in `04`) chosen as the independent check
+  (empirical contrasts, no shrinkage; same events as a raw refit, so the screen's +0.28 per deg C
+  can be compared like for like); its reading rule fixed before the run. Option 3 not pursued.
+  `10` now builds anomalies for every included species (per-event export for `04`) and draws the
+  intercept slopes as a second figure.
+- 2026-12-16 (option 2 run): anomaly comparison in `04` recorded (Downstream models, "Anomaly
+  comparison"): the screen's load between-year temperature slope not reproduced with anomalies
+  and day of year on the same events (+0.27 -> +0.03 per deg C), by the rule fixed before the
+  run. The screen's Q5 weather reading marked superseded. Prevalence between-year precipitation
+  (-0.12, pd 0.97) noted as a weak candidate, not a finding. Q5 sentence and supplement caption
+  drafted in `main_text.qmd`; the `10` figures mark rule-meeting slopes at the panel edge.
 
 ## Open questions
 
@@ -1524,6 +1682,14 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   `08` A1 / A3 for the supplement
 - [ ] Q5: `08` B4 season tracks to the supplement (2026-11-30); export it to the manuscript;
   decide whether an all-species version replaces the SVL x season and Bd x season heatmaps
+- [x] Q5: run `10` (anomaly test) (2026-12-16; results in "Weather anomalies"); placement: one
+  sentence plus a supplement figure
+- [x] Q5: rerun `10` (events export, intercept figure), then `04` anomaly comparison (4 small
+  fits); record the reading; draft the sentence and caption (2026-12-16)
+- [ ] Q5: supplement figure for the manuscript: export `10_anomaly_slopes.csv` (contrast and
+  intercept, `main` / `plus_doy`) as `contrast_10_*` to the manuscript data, build the two-panel
+  figure in `build_intermediates.Rmd` with display names (e.g. *A. cascadae*), then uncomment
+  `fig-weather-anomaly` in `main_text.qmd`
 - [x] Q6: all 14 GAM fits in, `06` / `07` run, `contrast_07_*` exported and read by
   `build_intermediates.Rmd` (2026-11-30). *R. sierrae* hit max treedepth on every draw
   (2000; an efficiency warning: R-hat 1.009, min bulk / tail ESS 768 / 1727, 11 divergences,

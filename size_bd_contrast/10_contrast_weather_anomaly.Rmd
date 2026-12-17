@@ -1,0 +1,576 @@
+---
+title: "10: weather anomalies and within-species contrast variation"
+output:
+  html_document:
+    toc: true
+---
+
+Purpose: Q5, anomaly test (README "Downstream models" -> weather anomalies; decision log
+2026-12-16). Within a population, at the same time of year, do years (and events) with warmer or
+wetter conditions before sampling have a different subadult - adult contrast?
+
+Logic: season is taken as inseparable from behaviour and phenology (basking, hibernation, food,
+cohort timing), so it is removed by construction. Each swab's conditions are expressed as an
+**anomaly**: the pre-sampling window minus the normal for that grid cell and day of year. What is
+left is year-to-year and event-to-event weather. A positive result supports "pre-sampling
+conditions matter, by whatever route", including weather shifting phenology (a warm spring,
+earlier metamorphosis); not "temperature acts on Bd directly".
+
+Fixed before the run (2026-12-16, not tuned on results):
+
+- windows: the two in the model data only, 30-day mean daily max temperature (CHIRTS) and 10-day
+  precipitation sum (CHIRPS, as log2(mm + 1), so a slope is per doubling). No lag search.
+- normal: per grid cell, 6 annual harmonics over every cached day (3 in the first run; revised
+  2026-12-16 after the pre-checks, see below). Cells need >= 3 cached years; otherwise their units
+  are dropped.
+- assumption: CHIRTS (through 2016) and CHIRTS-ERA5 (from 2017) are treated as one temperature
+  series; CHIRTS-ERA5 was built to extend CHIRTS. The step at 2017 is estimated per cell as a
+  diagnostic only (it also contains any real 2004-16 vs 2017-25 difference); the calendar-year
+  covariate set absorbs a step common to a population's years.
+- targets (species x component x level): primary *R. muscosa* load population-year;
+  *R. sierrae* both components, event and population-year. Secondary *R. cascadae*,
+  *R. clamitans*, both components, at each level their tier models.
+- units: co-sampled units of that component, in groups (population for population-years,
+  population-year for events) with >= 2 such units; a target needs as many units in those groups
+  as the tier rule asks of a contrast sd at that level (5 population-years, 10 events).
+- covariate sets: `main` (the two anomalies), `plus_doy` (+ day of year, centered within group),
+  `plus_year` (+ day of year + calendar year; population-years only). `plus_doy` added after the
+  first run (below).
+- reading rule: "tracks pre-sampling conditions" only if the slope's 95% interval, with the
+  regression's own sampling noise, excludes 0 **and** the posterior-mean slope is beyond the 95th
+  percentile of the placebo (|slope| with anomalies shuffled within groups), in both `main` and
+  `plus_doy`; otherwise "no detectable association", read with the bias toward 0 (shrinkage) and
+  the anomaly spread.
+
+Revisions after the first run (2026-12-16; from the pre-checks and a weather-only check, before
+reading any slope as a result; README decision log):
+
+- the first run fitted a temperature source offset and dropped cells spanning the 2017 switch with
+  < 365 days on one side. That removed every *R. clamitans* cell (first sampled 2017, cache from
+  2016) and 27 of 149 cells. Replaced by the comparability assumption above.
+- the anomalies were not free of season: within groups, temperature anomaly vs day of year -0.33
+  to -0.41 (population-years), precipitation anomaly vs day of year +0.46 to +0.51
+  (*R. sierrae* events). Two sources: the 3-harmonic normal left monthly means off by up to
+  ~0.5 deg C over all cached days (Sierra cells: June -0.47, July +0.36), and survey timing
+  appears to follow the weather (late surveys in cold years). Hence 6 harmonics and the
+  `plus_doy` set, which controls for timing whatever its cause.
+- pre-check bug: the temperature - year correlation was compared against a relabelled level and
+  came out NA.
+
+Inputs: the `03` cache (`03_contrast_processed.rds`: 1000 draws x units of each unit's contrast
+and intercept, fixed + random parts), `03_contrast_group_contrasts.csv` (co-sampled flags), the
+frozen model data (swab dates and grid cells) and the daily weather cache.
+**No models are fit**: least squares per posterior draw.
+
+Anomalies are built for every included species and exported per event
+(`10_anomaly_events.csv`) for the anomaly comparison in `04` (option 2, 2026-12-16); the per-draw
+regressions use only the targets.
+
+Run order: `01`, `03` (cache present), then this script, then `04` (anomaly comparison).
+
+```{r setup}
+#| output: false
+librarian::shelf(tidyverse, here, arrow, patchwork)
+
+# add_contrast_groups() (population, pop_year, pop_year_event ids, as in the fits);
+# min_co_popyears_slope (5) and min_co_events_slope (10)
+source(here("size_bd_contrast", "contrast_data_functions.R"))
+# build_env_agg(): daily weather per grid cell with the model data's windows
+source(here("size_bd_contrast", "env_functions.R"))
+
+intermediates_dir = here("size_bd_contrast", "intermediates")
+figures_dir = here("size_bd_contrast", "figures")
+
+# model data (brms_data): frozen 2026-11-12 copy, the data every current fit saw
+load(file.path(intermediates_dir, "00b_model_data_2026-11-12.RData"))
+
+set.seed(20261216)
+n_perm = 1000                              # placebo shuffles per target
+n_harmonics = 6                            # annual harmonics in the normal (3 in the first run)
+min_cell_years = 3                         # cached years a cell needs for a normal
+source_switch = as.Date("2017-01-01")      # CHIRTS -> CHIRTS-ERA5 (env_functions.R); diagnostic only
+
+species_label = function(taxon) str_to_sentence(gsub("_", " ", taxon))
+level_labels = c(pop_year = "population-year", pop_year_event = "event")
+
+# correlation of x and y after centering both within groups g (as in 09)
+within_cor = function(x, y, g) {
+  x = x - ave(x, g)
+  y = y - ave(y, g)
+  if (sum(x^2) == 0 || sum(y^2) == 0) NA_real_ else sum(x * y) / sqrt(sum(x^2) * sum(y^2))
+}
+
+# targets, fixed in advance. secondary species: every level their tier models (levels without a
+# contrast slope have no cached unit contrasts and drop out below)
+targets = bind_rows(
+  tribble(~taxon_capture,  ~part,        ~level,           ~priority,
+          "rana_muscosa",  "load",       "pop_year",       "primary",
+          "rana_sierrae",  "prevalence", "pop_year_event", "primary",
+          "rana_sierrae",  "load",       "pop_year_event", "primary",
+          "rana_sierrae",  "prevalence", "pop_year",       "primary",
+          "rana_sierrae",  "load",       "pop_year",       "primary"),
+  expand_grid(taxon_capture = c("rana_cascadae", "rana_clamitans"),
+              part = c("prevalence", "load"),
+              level = c("pop_year", "pop_year_event"),
+              priority = "secondary"))
+```
+
+# Step 0: anomalies (weather only, never Bd)
+
+```{r anomalies}
+# every included species (01): the event anomalies feed 04's anomaly comparison; the regressions
+# below use the targets only
+included = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), show_col_types = FALSE) %>%
+  filter(include) %>%
+  pull(taxon_capture)
+stopifnot(all(unique(targets$taxon_capture) %in% included))
+
+swabs = brms_data %>%
+  filter(taxon_capture %in% included) %>%
+  add_contrast_groups() %>%
+  mutate(cell_id = as.character(cell_id), date = as.Date(date))
+
+# the model data already carries each swab's grid cell (cell_id, joined by 00b from the site ->
+# cell lookup), so the cell every fit saw is used directly
+stopifnot(!anyNA(swabs$cell_id))
+
+# daily series per cell: the cache holds each site's span from a year before its first sample to
+# its last sample, continuous, so multi-year sites have unbroken multi-year series
+env = build_env_agg(unique(swabs$cell_id)) %>%
+  transmute(cell_id, date,
+            temp = temp_c_30_day_mean,
+            precip = log2(precip_mm_10_day_sum + 1),
+            doy = yday(date),
+            era5 = as.numeric(date >= source_switch))
+
+# the normal: a smooth annual cycle (sin / cos of 1-6 cycles per year), the same every year, fitted
+# by least squares to the cell's cached days. CHIRTS and CHIRTS-ERA5 are treated as one series
+# (assumption, header); the step at the switch is estimated as a diagnostic only, by refitting with
+# an offset for the CHIRTS-ERA5 years where the cell has >= 1 year of each
+harmonics = function(doy, k = n_harmonics) {
+  w = 2 * pi * doy / 365.25
+  do.call(cbind, map(seq_len(k), ~ cbind(sin(.x * w), cos(.x * w))))
+}
+
+fit_normal = function(y, doy, era5 = NULL) {
+  X = cbind(1, harmonics(doy))
+  if (!is.null(era5)) X = cbind(X, era5)
+  ok = !is.na(y)
+  b = qr.coef(qr(X[ok, , drop = FALSE]), y[ok])
+  list(fitted = drop(X %*% b), offset = if (is.null(era5)) NA_real_ else unname(b[length(b)]))
+}
+
+cell_normals = env %>%
+  group_by(cell_id) %>%
+  group_modify(function(d, key) {
+    tn = fit_normal(d$temp, d$doy)
+    pn = fit_normal(d$precip, d$doy)
+    # diagnostic: step at the product switch (deg C, ERA5 - CHIRTS), not used in the anomaly
+    both_sources = sum(!is.na(d$temp) & d$era5 == 0) >= 365 && sum(!is.na(d$temp) & d$era5 == 1) >= 365
+    step = if (both_sources) fit_normal(d$temp, d$doy, d$era5)$offset else NA_real_
+    d %>%
+      mutate(temp_normal = tn$fitted, precip_normal = pn$fitted,
+             temp_anom = temp - temp_normal, precip_anom = precip - precip_normal,
+             cell_years = sum(!is.na(temp)) / 365.25,
+             temp_switch_step = step)
+  }) %>%
+  ungroup() %>%
+  mutate(cell_ok = cell_years >= min_cell_years)
+
+cell_summary = cell_normals %>%
+  distinct(cell_id, cell_years, temp_switch_step, cell_ok)
+
+# cells: how many have a usable normal, and the diagnostic step at the switch
+cell_summary %>%
+  summarise(cells = n(), usable = sum(cell_ok), with_step_estimate = sum(!is.na(temp_switch_step)),
+            step_median = median(temp_switch_step, na.rm = TRUE),
+            step_min = min(temp_switch_step, na.rm = TRUE),
+            step_max = max(temp_switch_step, na.rm = TRUE))
+
+# fit of the normal: mean anomaly by month over all cached days of usable cells (should be ~0;
+# the first run's 3 harmonics left up to ~0.5 deg C)
+cell_normals %>%
+  filter(cell_ok, !is.na(temp_anom)) %>%
+  group_by(month = month(date)) %>%
+  summarise(temp = round(mean(temp_anom), 2), precip = round(mean(precip_anom, na.rm = TRUE), 2))
+
+# each swab's anomaly on its date
+swab_anom = swabs %>%
+  left_join(cell_normals %>%
+              select(cell_id, date, temp, precip, temp_anom, precip_anom, cell_ok),
+            by = c("cell_id", "date"))
+
+# sanity check: the recomputed windows should match the model data's (same cache, same code)
+swab_anom %>%
+  summarise(temp_max_abs_diff = max(abs(temp - temp_c_30_day_mean), na.rm = TRUE),
+            precip_max_abs_diff = max(abs(precip - log2(precip_mm_10_day_sum + 1)), na.rm = TRUE),
+            swabs_without_anomaly = sum(is.na(temp_anom) | is.na(precip_anom)))
+
+# conditions per unit: mean over all the unit's swabs (both stages). a unit is usable only if every
+# swab has an anomaly from a usable cell
+unit_cond = map_dfr(names(level_labels), function(lv) {
+  swab_anom %>%
+    group_by(taxon_capture, population, year, pop_year, group_id = .data[[lv]]) %>%
+    summarise(n_swabs = n(),
+              doy = mean(yday(date)),
+              usable = all(!is.na(cell_ok) & cell_ok & !is.na(temp_anom) & !is.na(precip_anom)),
+              temp_anom = mean(temp_anom),
+              precip_anom = mean(precip_anom),
+              .groups = "drop") %>%
+    mutate(level = lv)
+})
+```
+
+## Normal check
+
+```{r normal-check}
+#| fig-height: 7
+#| fig-width: 11
+# the three cells with the most target swabs among cells spanning the product switch: the 30-day
+# temperature series (points coloured by product), the normal (line) and the switch (dashed). the
+# normal is one series across the switch (assumption), so a visible step there is carried into
+# the anomalies
+check_cells = swab_anom %>%
+  semi_join(filter(cell_summary, !is.na(temp_switch_step)), by = "cell_id") %>%
+  count(cell_id, sort = TRUE) %>%
+  slice_head(n = 3) %>%
+  pull(cell_id)
+
+p_normals = cell_normals %>%
+  filter(cell_id %in% check_cells, !is.na(temp)) %>%
+  mutate(source = if_else(era5 == 1, "CHIRTS-ERA5", "CHIRTS")) %>%
+  ggplot(aes(date)) +
+  geom_point(aes(y = temp, color = source), size = 0.2, alpha = 0.3) +
+  geom_line(aes(y = temp_normal), linewidth = 0.3) +
+  geom_vline(xintercept = source_switch, linetype = "dashed") +
+  facet_wrap(~ cell_id, ncol = 1) +
+  labs(x = NULL, y = "30-day mean daily max temperature (deg C)", color = NULL) +
+  theme_classic() +
+  theme(legend.position = "bottom")
+p_normals
+```
+
+# Step 1: targets and their units
+
+```{r units}
+co_flags = read_csv(file.path(intermediates_dir, "03_contrast_group_contrasts.csv"),
+                    show_col_types = FALSE) %>%
+  filter(variant == "main", level %in% names(level_labels)) %>%
+  select(taxon_capture, part, level, group_id, co_sampled)
+
+# the cached draws of the targets only (the cache is ~300 MB; dropped once read)
+processed = readRDS(file.path(intermediates_dir, "03_contrast_processed.rds"))
+targets = targets %>%
+  mutate(job = paste0(taxon_capture, "_main"),
+         contrast_draws = pmap(list(job, part, level), ~ processed[[..1]]$unit_draws[[..2]][[..3]]),
+         intercept_draws = pmap(list(job, part, level), ~ processed[[..1]]$int_unit_draws[[..2]][[..3]])) %>%
+  filter(!map_lgl(contrast_draws, is.null))   # level not modeled in that species' tier
+rm(processed)
+gc()
+
+# co-sampled, usable units in groups with >= 2 of them, in a fixed order (group, unit)
+target_units = function(taxon_, part_, level_, mat) {
+  grouping = if (level_ == "pop_year") "population" else "pop_year"
+  co_flags %>%
+    filter(taxon_capture == taxon_, part == part_, level == level_, co_sampled) %>%
+    select(group_id) %>%
+    inner_join(filter(unit_cond, taxon_capture == taxon_, level == level_), by = "group_id") %>%
+    filter(usable, group_id %in% colnames(mat)) %>%
+    mutate(group = .data[[grouping]]) %>%
+    group_by(group) %>%
+    filter(n() >= 2) %>%
+    ungroup() %>%
+    arrange(group, group_id)
+}
+
+targets = targets %>%
+  mutate(units = pmap(list(taxon_capture, part, level, contrast_draws), target_units),
+         n_units = map_int(units, nrow),
+         n_groups = map_int(units, ~ n_distinct(.x$group)),
+         min_units = if_else(level == "pop_year", min_co_popyears_slope, min_co_events_slope),
+         enough = n_units >= min_units)
+
+# pre-checks, before any Bd result: anomaly spread within groups (little spread = little power),
+# and what the anomaly goes with. temp ~ year: trend (warming, recovery years) within population,
+# population-years only; temp ~ day of year: should be ~0 (the normal removes the season)
+# (stats are computed before the level is relabelled: the first run compared the relabelled level
+# with "pop_year", so cor_temp_year came out NA)
+(prechecks = targets %>%
+  transmute(species = species_label(taxon_capture), part, level_code = level, priority,
+            n_units, n_groups, enough,
+            stats = map2(units, level, function(u, lv) {
+              if (nrow(u) == 0) return(tibble())
+              wsd = function(x) sqrt(sum((x - ave(x, u$group))^2) / max(nrow(u) - n_distinct(u$group), 1))
+              tibble(temp_sd_within = wsd(u$temp_anom),
+                     precip_sd_within = wsd(u$precip_anom),
+                     cor_temp_precip = within_cor(u$temp_anom, u$precip_anom, u$group),
+                     cor_temp_year = if (lv == "pop_year") within_cor(u$temp_anom, u$year, u$group) else NA_real_,
+                     cor_temp_doy = within_cor(u$temp_anom, u$doy, u$group),
+                     cor_precip_doy = within_cor(u$precip_anom, u$doy, u$group))
+            })) %>%
+  unnest(stats, keep_empty = TRUE) %>%
+  mutate(level = level_labels[level_code], .after = part) %>%
+  select(-level_code) %>%
+  mutate(across(where(is.double), ~ round(.x, 2))))
+```
+
+# Step 2: per-draw regressions, with the placebo (step 3)
+
+```{r regressions}
+# least squares of a draws x units matrix Y on covariates X (units x p), within groups g:
+# both Y and X are centered within groups, so only within-group differences (between years of a
+# population, or between events of a population-year) inform the slopes. the cached unit values
+# include their parent levels (fixed + random parts); centering removes those.
+#   B        slopes per draw: the spread is posterior uncertainty only
+#   B_noise  B plus the regression's own sampling noise (t, residual df): the honest spread with
+#            few units, used by the reading rule
+#   r2       share of the within-group variation (per draw) that the covariates track
+#   placebo  slopes and r2 of the posterior-mean values with X shuffled within groups. slopes are
+#            linear in Y, so the posterior-mean slope equals the slope of the posterior-mean
+#            values, which keeps the placebo cheap
+regress_draws = function(Y, X, g, n_perm) {
+  A = outer(g, g, "==") * 1
+  A = A / rowSums(A)                 # within-group averaging matrix (symmetric)
+  Yc = Y - Y %*% A
+  Xc = X - A %*% X
+  n = nrow(Xc)
+  p = ncol(Xc)
+  df = n - n_distinct(g) - p         # centering costs one df per group
+  if (df < 1) return(NULL)
+  XtXi = solve(crossprod(Xc))
+  H = Xc %*% XtXi                    # n x p
+  B = Yc %*% H                       # draws x p
+  rss = rowSums((Yc - B %*% t(Xc))^2)
+  se = sqrt(outer(rss / df, diag(XtXi)))
+  B_noise = B + se * matrix(rt(length(B), df), nrow(B))
+  r2 = 1 - rss / rowSums(Yc^2)
+
+  ybar = colMeans(Yc)
+  b_mean = drop(crossprod(H, ybar))
+  r2_mean = 1 - sum((ybar - Xc %*% b_mean)^2) / sum(ybar^2)
+  groups = split(seq_len(n), g)
+  perm = replicate(n_perm, {
+    idx = unsplit(lapply(groups, function(i) i[sample.int(length(i))]), g)
+    Xp = Xc[idx, , drop = FALSE]     # same rows, so crossprod(Xp) = crossprod(Xc)
+    bp = drop(XtXi %*% crossprod(Xp, ybar))
+    c(bp, r2 = 1 - sum((ybar - Xp %*% bp)^2) / sum(ybar^2))
+  })
+  colnames(B) = colnames(B_noise) = names(b_mean) = colnames(X)
+  list(B = B, B_noise = B_noise, r2 = r2, b_mean = b_mean, r2_mean = r2_mean,
+       perm = perm, sd_within = sqrt(colSums(Xc^2) / (n - n_distinct(g))), df = df,
+       unit_mean = ybar, unit_sd = apply(Yc, 2, sd))
+}
+
+summarise_draws_vec = function(x, prefix) {
+  tibble(median = median(x), lower_50 = quantile(x, 0.25), upper_50 = quantile(x, 0.75),
+         lower_95 = quantile(x, 0.025), upper_95 = quantile(x, 0.975),
+         pd = max(mean(x > 0), mean(x < 0))) %>%
+    rename_with(~ paste0(prefix, .x))
+}
+
+# covariate sets:
+#   main       the two anomalies
+#   plus_doy   + day of year (centered within group, like everything else): timing differences
+#              that the normal leaves in the anomalies, or survey timing that follows the weather.
+#              the contrast itself changes over the season, so without this an anomaly slope could
+#              be a timing slope
+#   plus_year  + day of year + calendar year (population-years only: year is constant within a
+#              population-year), for trends such as warming, recovery, or a step at the 2017
+#              product switch
+covariate_sets = list(main = c("temp_anom", "precip_anom"),
+                      plus_doy = c("temp_anom", "precip_anom", "doy"),
+                      plus_year = c("temp_anom", "precip_anom", "doy", "year"))
+
+fits = targets %>%
+  filter(enough) %>%
+  select(taxon_capture, part, level, priority, units, contrast_draws, intercept_draws) %>%
+  expand_grid(response = c("contrast", "intercept"), spec = names(covariate_sets)) %>%
+  filter(!(spec == "plus_year" & level != "pop_year")) %>%
+  mutate(fit = pmap(list(units, contrast_draws, intercept_draws, response, spec),
+                    function(u, cd, id, resp, sp) {
+                      Y = (if (resp == "contrast") cd else id)[, u$group_id, drop = FALSE]
+                      X = as.matrix(u[, covariate_sets[[sp]]])
+                      regress_draws(Y, X, u$group, n_perm)
+                    })) %>%
+  filter(!map_lgl(fit, is.null))
+
+# one row per target x response x covariate set x term. slopes per 1 deg C (temperature), per
+# doubling of 10-day precipitation, per year; *_per_sd = per within-group sd of the covariate
+slopes = fits %>%
+  mutate(rows = map(fit, function(f) {
+    map_dfr(colnames(f$B), function(term) {
+      bind_cols(tibble(term = term, sd_within = f$sd_within[[term]], df = f$df,
+                       mean_slope = f$b_mean[[term]],
+                       placebo_q95 = quantile(abs(f$perm[term, ]), 0.95),
+                       placebo_share = mean(abs(f$perm[term, ]) >= abs(f$b_mean[[term]]))),
+                summarise_draws_vec(f$B[, term], "slope_"),
+                summarise_draws_vec(f$B_noise[, term], "slope_noise_"),
+                summarise_draws_vec(f$r2, "r2_"),
+                tibble(r2_of_mean = f$r2_mean,
+                       r2_placebo_share = mean(f$perm["r2", ] >= f$r2_mean)))
+    })
+  })) %>%
+  select(taxon_capture, part, level, priority, response, spec, rows) %>%
+  unnest(rows) %>%
+  mutate(slope_noise_median_per_sd = slope_noise_median * sd_within,
+         # the reading rule (fixed 2026-12-16): anomaly terms only
+         reading = case_when(term %in% c("doy", "year") ~ NA_character_,
+                             (slope_noise_lower_95 > 0 | slope_noise_upper_95 < 0) &
+                               placebo_share < 0.05 ~ "tracks pre-sampling conditions",
+                             .default = "no detectable association"))
+
+# both readings must agree (header): a slope counts only if it "tracks" in main and plus_doy
+reading_both = slopes %>%
+  filter(spec %in% c("main", "plus_doy"), term %in% c("temp_anom", "precip_anom")) %>%
+  group_by(taxon_capture, part, level, response, term) %>%
+  summarise(reading_both = if_else(all(reading == "tracks pre-sampling conditions"),
+                                   "tracks pre-sampling conditions", "no detectable association"),
+            .groups = "drop")
+slopes = left_join(slopes, reading_both, by = c("taxon_capture", "part", "level", "response", "term"))
+
+# readable table: contrast, main and plus_doy side by side, anomaly terms
+slopes %>%
+  filter(response == "contrast", spec %in% c("main", "plus_doy"), term != "doy") %>%
+  transmute(species = species_label(taxon_capture), part, level = level_labels[level], priority,
+            term, spec,
+            slope = sprintf("%.2f [%.2f, %.2f]", slope_noise_median, slope_noise_lower_95,
+                            slope_noise_upper_95),
+            pd = round(slope_noise_pd, 2),
+            placebo_share = round(placebo_share, 3),
+            r2 = sprintf("%.2f [%.2f, %.2f]", r2_median, r2_lower_95, r2_upper_95),
+            reading, reading_both) %>%
+  arrange(desc(priority == "primary"), species, part, level, term, spec)
+
+# overall infection (intercepts) on the same units: conditions moving overall Bd vs the gap
+slopes %>%
+  filter(response == "intercept", spec %in% c("main", "plus_doy"), term != "doy") %>%
+  transmute(species = species_label(taxon_capture), part, level = level_labels[level], term, spec,
+            slope = sprintf("%.2f [%.2f, %.2f]", slope_noise_median, slope_noise_lower_95,
+                            slope_noise_upper_95),
+            pd = round(slope_noise_pd, 2), placebo_share = round(placebo_share, 3), reading,
+            reading_both) %>%
+  arrange(species, part, level, term, spec)
+
+# sensitivity: do the anomaly slopes move with day of year and then calendar year added?
+# (population-years; the day-of-year and year slopes themselves are listed too)
+slopes %>%
+  filter(response == "contrast", level == "pop_year") %>%
+  select(taxon_capture, part, term, spec, slope_noise_median, slope_noise_lower_95,
+         slope_noise_upper_95, reading) %>%
+  arrange(taxon_capture, part, term, spec)
+```
+
+# Figures
+
+```{r fig-slopes}
+#| fig-height: 8
+#| fig-width: 11
+# slopes (with sampling noise; median, 50% and 95%) against the placebo: grey band = the 95th
+# percentile of |slope| with anomalies shuffled within groups, around 0 (main set). a slope can sit
+# outside 0 by its interval and still inside the band (chance among few units), or the reverse.
+# black = anomalies only (main), orange = with day of year (plus_doy); * (left edge) = meets the
+# reading rule in both. one function for the contrast and the intercept (overall infection) figures
+plot_slope_fig = function(resp, x_label) {
+  d = slopes %>%
+    filter(response == resp, spec %in% c("main", "plus_doy"),
+           term %in% c("temp_anom", "precip_anom")) %>%
+    mutate(target = paste0(species_label(taxon_capture), ", ", level_labels[level],
+                           if_else(priority == "secondary", " (secondary)", "")),
+           term = recode(term, temp_anom = "temperature anomaly (per deg C)",
+                         precip_anom = "precipitation anomaly (per doubling)"),
+           part = factor(part, levels = c("prevalence", "load")))
+  dodge = position_dodge(width = 0.5)
+  ggplot(d, aes(y = target, color = spec)) +
+    geom_linerange(data = filter(d, spec == "main"),
+                   aes(xmin = -placebo_q95, xmax = placebo_q95), linewidth = 7, color = "grey88") +
+    geom_vline(xintercept = 0, color = "grey50") +
+    geom_linerange(aes(xmin = slope_noise_lower_95, xmax = slope_noise_upper_95), position = dodge) +
+    geom_linerange(aes(xmin = slope_noise_lower_50, xmax = slope_noise_upper_50),
+                   linewidth = 1.2, position = dodge) +
+    geom_point(aes(x = slope_noise_median), position = dodge) +
+    # * at the panel's left edge, so it is not read as a point estimate
+    geom_text(data = filter(d, spec == "main", reading_both == "tracks pre-sampling conditions"),
+              aes(x = -Inf, label = "*"), color = "black", hjust = -0.5, size = 6) +
+    scale_color_manual(values = c(main = "black", plus_doy = "#d95f02")) +
+    facet_grid(part ~ term, scales = "free") +
+    labs(x = x_label, y = NULL, color = NULL) +
+    theme_classic() +
+    theme(axis.text.y = element_text(face = "italic"), legend.position = "bottom")
+}
+
+p_slopes = plot_slope_fig("contrast",
+                          "change in the subadult - adult contrast (log odds ratio / log fold)")
+p_slopes
+
+# overall infection (each unit's intercept, the midpoint of the two age classes) on the same units:
+# context for the contrast slopes. a slope here with none in the contrast = conditions move both
+# age classes together
+p_intercept_slopes = plot_slope_fig("intercept",
+                                    "change in overall infection (logit prevalence / log load among positives)")
+p_intercept_slopes
+```
+
+```{r fig-scatter}
+#| fig-height: 8
+#| fig-width: 11
+# illustration, primary targets: each unit's contrast and temperature anomaly, both centered
+# within its group (posterior mean +/- sd of the centered contrast). shrinkage pulls the contrasts
+# toward their group, so the cloud is flatter than the truth; read the slope table, not the cloud
+scatter_units = fits %>%
+  filter(priority == "primary", response == "contrast", spec == "main") %>%
+  mutate(pts = map2(units, fit, function(u, f) {
+    u %>%
+      mutate(temp_anom_c = temp_anom - ave(temp_anom, group),
+             precip_anom_c = precip_anom - ave(precip_anom, group),
+             contrast_c_mean = f$unit_mean, contrast_c_sd = f$unit_sd)
+  })) %>%
+  # taxon_capture and level come with the units (from unit_cond); only part is added here
+  select(part, pts) %>%
+  unnest(pts)
+
+p_scatter = scatter_units %>%
+  mutate(target = paste0(species_label(taxon_capture), ", ", part, ", ", level_labels[level])) %>%
+  ggplot(aes(temp_anom_c, contrast_c_mean)) +
+  geom_hline(yintercept = 0, color = "grey60") +
+  geom_pointrange(aes(ymin = contrast_c_mean - contrast_c_sd, ymax = contrast_c_mean + contrast_c_sd),
+                  size = 0.15, color = "grey30") +
+  facet_wrap(~ target, scales = "free") +
+  labs(x = "temperature anomaly, centered within group (deg C)",
+       y = "contrast, centered within group") +
+  theme_classic()
+p_scatter
+```
+
+# Export
+
+```{r export}
+ggsave(file.path(figures_dir, "10_anomaly_normals.png"), p_normals, width = 11, height = 7, dpi = 200)
+ggsave(file.path(figures_dir, "10_anomaly_slopes.png"), p_slopes, width = 11, height = 8, dpi = 200)
+ggsave(file.path(figures_dir, "10_anomaly_intercept_slopes.png"), p_intercept_slopes, width = 11, height = 8,
+       dpi = 200)
+ggsave(file.path(figures_dir, "10_anomaly_scatter.png"), p_scatter, width = 11, height = 8, dpi = 200)
+
+write_csv(cell_summary, file.path(intermediates_dir, "10_anomaly_cells.csv"))
+write_csv(unit_cond, file.path(intermediates_dir, "10_anomaly_units.csv"))
+write_csv(prechecks, file.path(intermediates_dir, "10_anomaly_prechecks.csv"))
+write_csv(slopes, file.path(intermediates_dir, "10_anomaly_slopes.csv"))
+
+# per-event anomalies, every included species, for 04's anomaly comparison. doy = mean day of year
+# of the event's swabs; usable = every swab has an anomaly from a cell with >= 3 cached years
+anomaly_events = unit_cond %>%
+  filter(level == "pop_year_event") %>%
+  transmute(taxon_capture, population, year, pop_year, pop_year_event = group_id, n_swabs, doy,
+            temp_anom, precip_anom, usable)
+write_csv(anomaly_events, file.path(intermediates_dir, "10_anomaly_events.csv"))
+
+# manuscript: the slopes for the supplement figure (build_intermediates.Rmd, "weather_anomaly"):
+# both anomaly terms, contrast and intercept, main and plus_doy, with the placebo band and the
+# reading. species keep their taxon_capture names; the manuscript applies its display renames
+repo_dir = gsub("size_bd_load_analysis", "", here())
+manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
+slopes %>%
+  filter(spec %in% c("main", "plus_doy"), term %in% c("temp_anom", "precip_anom")) %>%
+  select(taxon_capture, part, level, priority, response, spec, term, df,
+         starts_with("slope_noise_"), placebo_q95, placebo_share, reading, reading_both) %>%
+  write_csv(paste0(manuscript_data_dir, "contrast_10_a_weather_anomaly_slopes.csv"))
+```
