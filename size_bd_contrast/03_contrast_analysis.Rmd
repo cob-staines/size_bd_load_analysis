@@ -980,6 +980,172 @@ p_sd
 
 ```
 
+# Prior sensitivity: power-scaling and contraction (supplement)
+```{r}
+#| fig-height: 7
+#| fig-width: 11
+
+# both prior diagnostics side by side, for the mean contrasts and the contrast sds (drafted
+# 2026-12-17; README "How to read the results", Glossary). no refit: power-scaling comes from the
+# csvs 02 saved ("Prior sensitivity"), contraction from the cached draws.
+#
+# columns of prior_sensitivity (one row per job x part x parameter):
+#   contraction     1 - posterior variance / prior variance: did the data narrow the parameter?
+#                   prior variances: contrast sd, exponential(2) -> 1 / 2^2 = 0.25; mean contrast,
+#                   normal(0, 2) prevalence -> 4 and normal(0, 3) load -> 9. a mean contrast
+#                   prior is wide, so its contraction is near 1 almost always: for the means,
+#                   contraction says little and the cjs columns carry the reading.
+#   cjs_own         power-scaling sensitivity to the parameter's OWN prior, the others fixed:
+#                   for an sd, its exponential(2) prior (the value behind sd_label); for a mean
+#                   contrast, its normal stage_c prior (02 "Which prior moves the mean contrast?").
+#                   < 0.05 = the posterior does not follow that prior
+#   cjs_sd_prior    mean contrasts: sensitivity to the contrast-sd prior (how much between-unit
+#                   variation the prior allows widens or narrows the mean's interval). NA in tier D
+#   cjs_other       mean contrasts: the intercept and nuisance priors
+#   cjs_all_priors, cjs_likelihood, diagnosis
+#                   all priors scaled together, and the likelihood; priorsense's diagnosis
+#                   (02 "Prior sensitivity", part 1)
+#   max_shift_sd    mean contrasts: the largest shift of the posterior median, in posterior sds,
+#                   over alpha 0.5 / 2 and every prior part. a 95% interval is ~4 sd wide
+#   max_pareto_k    mean contrasts: > 0.7 = the reweighting is unreliable; do not read that row
+#   sd_label        contrast sds only (Summaries). no label is defined for mean contrasts: their
+#                   reading is the cjs and shift columns
+
+mean_prior_var = c(prevalence = 2^2, load = 3^2)   # normal(0, 2) / normal(0, 3), contrast_model_functions.R
+
+# 02 names parameters by brms variable: b_* = the mean contrast, sd_<level>__* = a contrast sd;
+# hu_stage_c = the prevalence part
+parse_ps_variable = function(d) {
+  d %>% mutate(part = if_else(str_detect(variable, "hu_stage_c"), "prevalence", "load"),
+               level = if_else(str_starts(variable, "b_"), "mean", str_match(variable, "^sd_(.*)__")[, 2]))
+}
+
+# all priors together (and the likelihood), every contrast parameter
+ps_all = read_csv(file.path(intermediates_dir, "02_powerscale_all_priors.csv"), show_col_types = FALSE) %>%
+  parse_ps_variable() %>%
+  transmute(job, part, level, cjs_all_priors = prior, cjs_likelihood = likelihood, diagnosis)
+
+# mean contrasts, one prior part at a time. cjs_prior repeats on each alpha row; the shifts differ
+ps_split = read_csv(file.path(intermediates_dir, "02_powerscale_prior_split.csv"), show_col_types = FALSE) %>%
+  group_by(job, part, prior_scaled) %>%
+  summarise(cjs = first(cjs_prior), shift = max(abs(shift_sd)), k = max(pareto_k), .groups = "drop") %>%
+  group_by(job, part) %>%
+  mutate(max_shift_sd = max(shift), max_pareto_k = max(k)) %>%
+  ungroup() %>%
+  select(job, part, prior_scaled, cjs, max_shift_sd, max_pareto_k) %>%
+  pivot_wider(names_from = prior_scaled, values_from = cjs, names_prefix = "cjs_") %>%
+  transmute(job, part, level = "mean", cjs_own = cjs_meancontrast, cjs_sd_prior = cjs_sdcontrast,
+            cjs_other, max_shift_sd, max_pareto_k)
+
+# mean contrasts: posterior summary and contraction from the cached draws (the sign flip that
+# makes "positive = subadults higher" does not change the variance)
+mean_rows = species_draws %>%
+  group_by(job, part) %>%
+  summarise(estimate_median = median(contrast),
+            estimate_lower_95 = quantile(contrast, 0.025),
+            estimate_upper_95 = quantile(contrast, 0.975),
+            # first(): inside summarise a grouping column is the group's slice (one value per
+            # draw), not a single value
+            contraction = 1 - var(contrast) / mean_prior_var[first(part)],
+            .groups = "drop") %>%
+  mutate(quantity = "mean contrast", level = "mean") %>%
+  left_join(ps_split, by = c("job", "part", "level"))
+
+# contrast sds: already in level_summary (Summaries); cjs_own is the prior_cjs behind sd_label
+sd_rows = level_summary %>%
+  filter(level != "all") %>%
+  transmute(job, part, level = as.character(level), quantity = "contrast sd",
+            estimate_median = sd_median, estimate_lower_95 = sd_lower_95,
+            estimate_upper_95 = sd_upper_95, contraction, cjs_own = prior_cjs,
+            sd_label = as.character(sd_label))
+
+prior_sensitivity = bind_rows(mean_rows, sd_rows) %>%
+  left_join(ps_all, by = c("job", "part", "level")) %>%
+  inner_join(job_info %>% select(job, taxon_capture, variant, job_label, tier_hu, tier_mu), by = "job") %>%
+  mutate(tier = if_else(part == "prevalence", tier_hu, tier_mu),
+         parameter = if_else(level == "mean", "mean contrast",
+                             paste(level_labels[level], "sd")),
+         parameter = factor(parameter, levels = c("mean contrast", "site sd", "site-year sd", "event sd"))) %>%
+  select(job, job_label, taxon_capture, variant, part, tier, quantity, level, parameter,
+         starts_with("estimate"), contraction, cjs_own, cjs_sd_prior, cjs_other, cjs_all_priors,
+         cjs_likelihood, diagnosis, max_shift_sd, max_pareto_k, sd_label)
+
+# every parameter should have both power-scaling values; a missing one means 02 was not re-run
+# after a refit (or 03's cache is older than 02's csvs)
+missing_ps = prior_sensitivity %>% filter(is.na(cjs_own) | is.na(cjs_all_priors))
+if (nrow(missing_ps) > 0) {
+  warning("prior sensitivity rows without power-scaling values (re-run 02 'Prior sensitivity'): ",
+          paste(unique(missing_ps$job), collapse = ", "))
+}
+
+# ---- supplement table: formatted, phylogenetic order within part ----
+(prior_sensitivity_table = prior_sensitivity %>%
+  mutate(species = factor(species_label(taxon_capture), levels = species_levels),
+         part = factor(part, levels = c("prevalence", "load"))) %>%
+  arrange(part, species, variant, parameter) %>%
+  transmute(job_label, part, tier, parameter,
+            estimate = fmt_ci(estimate_median, estimate_lower_95, estimate_upper_95),
+            contraction = round(contraction, 2),
+            cjs_own = round(cjs_own, 3), cjs_sd_prior = round(cjs_sd_prior, 3),
+            cjs_other = round(cjs_other, 3), cjs_all_priors = round(cjs_all_priors, 3),
+            cjs_likelihood = round(cjs_likelihood, 3), diagnosis,
+            max_shift_sd = round(max_shift_sd, 2), max_pareto_k = round(max_pareto_k, 2),
+            sd_label))
+
+# ---- scatter: contraction (x) against sensitivity to the parameter's own prior (y) ----
+# the two lines are the sd_label rules: below 0.05 = data-dominated; above it, right of 0.5 =
+# narrowed, prior-sensitive; left = mostly prior. the labels apply to sds only; mean contrasts
+# are shown on the same axes for comparison (their x sits near 1 by construction, see above).
+# labelled points:
+#   sds the power-scaling calls data-dominated, and sds whose whole 95% interval lies above the
+#     prior median (0.35): the "pushed above the prior" case contraction misses (README,
+#     decision log 2026-11-30)
+#   mean contrasts that move >= 0.2 posterior sd under some prior part (the cut used in the
+#     2026-11-27 review)
+plot_ps = prior_sensitivity %>%
+  filter(variant == "main") %>%
+  mutate(part = factor(part, levels = c("prevalence", "load")),
+         species = species_label(taxon_capture),
+         point_label = case_when(
+           quantity == "contrast sd" & (cjs_own < powerscale_threshold |
+                                          estimate_lower_95 > contrast_sd_prior$prior_median) ~
+             paste0(species, ", ", parameter),
+           quantity == "mean contrast" & max_shift_sd >= 0.2 ~ paste0(species, ", mean"),
+           .default = NA_character_))
+
+# y = 0 for the bottom label: on the log scale log10(0) = -Inf, the panel edge (-Inf itself
+# would become NaN and be dropped)
+region_labels = tibble(x = c(-Inf, Inf, Inf), y = c(Inf, Inf, 0),
+                       hjust = c(-0.05, 1.05, 1.05), vjust = c(1.5, 1.5, -0.8),
+                       text = c("mostly prior", "narrowed, prior-sensitive", "data-dominated"))
+
+p_prior_sensitivity = ggplot(plot_ps, aes(x = contraction, y = cjs_own)) +
+  geom_hline(yintercept = powerscale_threshold, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = narrowed_contraction, linetype = "dashed", color = "grey50") +
+  geom_text(data = region_labels, aes(x = x, y = y, label = text, hjust = hjust, vjust = vjust),
+            inherit.aes = FALSE, color = "grey45", size = 3, fontface = "bold") +
+  geom_point(aes(color = tier, shape = parameter), size = 2, alpha = 0.85) +
+  geom_text_repel(aes(label = point_label), size = 2.4, fontface = "italic", color = "#333",
+                  na.rm = TRUE, max.overlaps = Inf, min.segment.length = 0) +
+  scale_y_log10() +
+  scale_color_manual(values = tier_colors) +
+  scale_shape_manual(values = c("mean contrast" = 17, "site sd" = 16, "site-year sd" = 15,
+                                "event sd" = 18), drop = FALSE) +
+  facet_wrap(~ part) +
+  labs(x = "contraction (1 - posterior variance / prior variance)",
+       y = "power-scaling sensitivity to own prior (log scale)",
+       shape = NULL, color = "tier",
+       subtitle = paste0("dashed: CJS = ", powerscale_threshold, ", contraction = ",
+                         narrowed_contraction, " (the contrast sd label rules; sds only)\n",
+                         "labelled: data-dominated sds, sds with 95% interval above the prior ",
+                         "median, means shifting >= 0.2 posterior sd")) +
+  theme_classic() +
+  theme(legend.position = "bottom")
+
+p_prior_sensitivity
+
+```
+
 # Consistency profile (Q2-Q5)
 ```{r}
 #| fig-height: 9
@@ -2039,6 +2205,7 @@ save_plot(p_mean, "03_contrast_mean.png", 11, 9)
 save_plot(p_net_effect_scatter, "03_contrast_net_effect_scatter.png", 8, 8)
 save_plot(p_median_effect_scatter, "03_contrast_median_effect_scatter.png", 8, 8)
 save_plot(p_sd, "03_contrast_sds.png", 12, 10)
+save_plot(p_prior_sensitivity, "03_prior_sensitivity_scatter.png", 11, 7)
 save_plot(p_profile, "03_contrast_profile.png", 10, 9)
 save_plot(p_pop_prev, "03_contrast_population_prevalence.png", 14, 14)
 save_plot(p_pop_load, "03_contrast_population_load.png", 14, 14)
@@ -2275,6 +2442,8 @@ write_csv(species_summary, file.path(intermediates_dir, "03_contrast_species_sum
 # rope labels at the three widths per main species x part (sensitivity, supplement)
 write_csv(rope_sensitivity, file.path(intermediates_dir, "03_contrast_rope_sensitivity.csv"))
 write_csv(level_summary_out, file.path(intermediates_dir, "03_contrast_level_summary.csv"))
+# power-scaling and contraction per mean contrast and contrast sd (supplement; "Prior sensitivity")
+write_csv(prior_sensitivity, file.path(intermediates_dir, "03_prior_sensitivity.csv"))
 write_csv(group_contrasts, file.path(intermediates_dir, "03_contrast_group_contrasts.csv"))
 write_parquet(export_draws, file.path(intermediates_dir, "03_contrast_draws.parquet"))
 write_csv(fit_health, file.path(intermediates_dir, "03_contrast_fit_health.csv"))
@@ -2306,5 +2475,7 @@ write_csv(desc_lab_stats, paste0(manuscript_data_dir, "contrast_03_e_lab_data_st
 write_csv(sex_check, paste0(manuscript_data_dir, "contrast_03_f_sex_composition_check.csv"))
 write_parquet(desc_data, paste0(manuscript_data_dir, "contrast_03_g_model_data.parquet"))
 ape::write.tree(desc_tree, paste0(manuscript_data_dir, "contrast_03_h_phylo_tree.nwk"))
+# stage 1 prior sensitivity (supplement): power-scaling and contraction, means and sds
+write_csv(prior_sensitivity, paste0(manuscript_data_dir, "contrast_03_i_prior_sensitivity.csv"))
 
 ```

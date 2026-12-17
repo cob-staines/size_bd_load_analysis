@@ -236,7 +236,7 @@ the same question as a tier A one).
 - **Supplement, also:** naive cutoff bootstrap; stage levels at a typical site (prevalence %,
   median load among positives, `03`); sex composition check; sampling SVL by season heatmap;
   data summary table; fit health and stage 1 prior sensitivity (power-scaling, shrinkage of the
-  large negative contrasts).
+  large negative contrasts; table and scatter from `03` "Prior sensitivity", `contrast_03_i`).
 
 ## Definitions
 
@@ -518,11 +518,15 @@ bound is clearly above 0. The SD label in `03` plots and tables is a reading aid
 does not follow its prior; **narrowed, prior-sensitive** = the data at least halved the prior
 variance (contraction >= 0.5) but the prior still shapes the estimate; **mostly prior** =
 neither.
-By that check (2026-11-27), contrast SDs are mostly prior-shaped in every tier: tiers B / C
-strongly (sensitivity 0.17-0.42), tier A less (mostly 0.03-0.19). Only *R. sierrae* (load event
-and site, prevalence event) and *R. muscosa* (load site-year) are data-dominated (< 0.05). Read
-tier A SDs as "better informed", not as fixed by the data; their upper bounds still carry the
-reading above.
+By that check (current fits, 2026-12-17; `03` "Prior sensitivity"), contrast SDs are mostly
+prior-shaped in every tier: tier C strongly (sensitivity 0.22-0.42, median 0.35), tier B
+(0.11-0.38, median 0.25), tier A less (0.016-0.19, median 0.11). Of 66 main-fit SDs, 4 are
+data-dominated (< 0.05: *R. sierrae* load event and site, prevalence event; *R. muscosa* load
+site-year), 35 narrowed but prior-sensitive, 27 mostly prior. Read tier A SDs as "better
+informed", not as fixed by the data; their upper bounds still carry the reading above. Seven SDs
+have negative contraction (posterior wider than the prior; mostly tier B / C, e.g.
+*A. americanus* load site -0.44): the data move mass toward larger values without pinning the SD
+down, still "mostly prior".
 
 **Size.** An SD is on the scale of the contrast: about 95% of units fall within +/- 2 SD of the
 mean contrast. Prevalence (logit): SD 0.5 = within +/- 1 logit (odds ratio x/÷ 2.7). Load (log):
@@ -1130,7 +1134,7 @@ species).
 | `env_functions.R` | weather windows from the grid-cell cache, for the model data scripts (phase 3); ported verbatim 2026-12-11 from `size_bd_unified/` | written |
 | `02_contrast_modeling.qmd` | formula and priors by tier, prior validation, local timing, fit / load, model checks | written |
 | `r-brms-contained/size_bd_contrast_modeling.R` + `hpc/` | cluster fits, one job per array index (`hpc/submit_size_bd_contrast.sh` submits the four resource groups) | written |
-| `03_contrast_analysis.Rmd` | stage 1 results (mean contrasts, contrast sds, sign consistency, variance shares, group contrasts), consistency checks, exports for the downstream models | written |
+| `03_contrast_analysis.Rmd` | stage 1 results (mean contrasts, contrast sds, sign consistency, variance shares, group contrasts), prior sensitivity table and scatter (power-scaling and contraction, means and sds: `03_prior_sensitivity.csv`, `03_prior_sensitivity_scatter.png`, manuscript `contrast_03_i_prior_sensitivity.csv`), consistency checks, exports for the downstream models | written; prior sensitivity section drafted 2026-12-17, to run |
 | `04_contrast_environment_screen.qmd` | environment screen: empirical contrasts of co-sampled events vs within-season and between-year weather, and long-term site climate (Downstream models) | written, run (weather and site models); anomaly comparison (option 2) added and run 2026-12-16; writes `04_anomaly_screen_slopes.csv`, `04_anomaly_screen_variance.csv` |
 | `05_contrast_predictive_model.qmd` | predictive model: species mean contrasts ~ log habitat breadth + aquatic index + extended larval period + phylogeny (main, same-condition, ordinal, signal and robustness fits; trait screen S1-S8 and alternatives B1-B3, 2026-12-15) | run 2026-12-15 |
 | `gam_model_functions.R` | GAM formula and prior builders, shared run settings (copied verbatim into the cluster script) | written |
@@ -1619,6 +1623,33 @@ Dated one-liners; the reasoning is in the linked sections.
   run. The screen's Q5 weather reading marked superseded. Prevalence between-year precipitation
   (-0.12, pd 0.97) noted as a weak candidate, not a finding. Q5 sentence and supplement caption
   drafted in `main_text.qmd`; the `10` figures mark rule-meeting slopes at the panel edge.
+
+- 2026-12-17: prior sensitivity table and scatter added to `03` ("Prior sensitivity: power-scaling
+  and contraction"), from 02's saved power-scaling csvs and the cached draws (no refit). One row
+  per job x part x parameter (mean contrast; site / site-year / event sd): posterior median and 95%
+  interval, contraction, sensitivity to the parameter's own prior (`cjs_own`: the exponential(2)
+  prior for an sd, the value behind `sd_label`; the normal stage_c prior for a mean contrast), and
+  for mean contrasts the split by prior part, the largest median shift in posterior sds and
+  pareto k; all-priors and likelihood sensitivity for every row. Mean contrast contraction is new
+  (prior variance 4 prevalence, 9 load); it sits near 1 by construction, so the means are read
+  from the cjs and shift columns. No label is defined for mean contrasts. The scatter (contraction
+  x, own-prior sensitivity y, log) draws the `sd_label` rules as lines; labels: data-dominated sds,
+  sds whose 95% interval lies above the prior median (the case contraction misses), means shifting
+  >= 0.2 posterior sd (the 2026-11-27 cut). Exports `03_prior_sensitivity.csv`,
+  `03_prior_sensitivity_scatter.png`, manuscript `contrast_03_i_prior_sensitivity.csv`.
+
+- 2026-12-17 (run): `03` prior sensitivity results. The scatter's "data-dominated" region label
+  was dropped (y = -Inf turns into NaN on the log scale); placed at y = 0 instead. SD label counts
+  refreshed after the round 4 and *P. crucifer* refits: main fits 4 / 35 / 27 of 66
+  (data-dominated / narrowed, prior-sensitive / mostly prior; the 2026-11-30 entry's 4 / 37 / 32 of
+  73 predates them); the same four data-dominated SDs. Own-prior sensitivity by tier: A 0.016-0.19,
+  B 0.11-0.38, C 0.22-0.42 (How to read the results updated). Mean contrasts: contraction median
+  0.93 load / 0.92 prevalence (min ~0.40, tier D); own-prior CJS >= 0.05 in 3 of 30 load (all
+  tier D) and 7 of 31 prevalence (largest *R. luteiventris* 0.19, *B. faber* 0.14); median shift
+  >= 0.2 posterior sd in 3 load and 10 prevalence, the largest *R. luteiventris* 0.66; all
+  pareto k <= 0.68. *R. catesbeiana* and *S. flotator* prevalence shift ~0.2 sd through the
+  contrast-sd prior with own-prior CJS < 0.01. *A. canorus* tier A sensitivity fit: means robust
+  (0.019 / 0.028), all six sds prior-sensitive (0.18-0.33).
 
 ## Open questions
 
