@@ -5,7 +5,7 @@ Keeps a per-grid-cell cache of daily precipitation and max temperature, and
 pulls only the cell-days that a site registry needs and the cache lacks.
 
 Grid cells
-    CHIRPS (GEE), CHIRTS (GEE) and CHIRTS-ERA5 (local NetCDF) share one grid:
+    CHIRPS (GEE), CHIRTS (GEE) and CHIRTS-ERA5 (NetCDF) share one grid:
     EPSG:4326, 0.05 deg cells with edges on multiples of 0.05 deg. A site's
     cell is (floor(lon / 0.05), floor(lat / 0.05)), and every value is pulled
     at the cell center. Pulling at the site point with getRegion(scale=5566)
@@ -15,8 +15,11 @@ Grid cells
 Products (one parquet file per product in --cache-dir, columns cell_id, date,
 value, source, pulled_at)
     chirps            precipitation (mm/day), GEE, all dates
-    chirts_tmax       max temperature (C), GEE, through 2016
-    chirts_era5_tmax  max temperature (C), local CHIRTS-ERA5 NetCDF, 2017+
+    chirts_era5_tmax  max temperature (C), CHIRTS-ERA5, 1980+: local NetCDF in chirts_era5/
+                      where present (2017+), otherwise streamed by tile from CHC
+                      (chirts_era5_stream.py; use the UCSB VPN, the server rate-limits)
+    chirts_tmax       max temperature (C), GEE CHIRTS, through 2016. Legacy (before 2026-12-21
+                      temperature joined this to CHIRTS-ERA5 at 2017); not pulled by default
 
 A cell-date is "covered" once it has a cache row; rows with value NaN record
 dates the product returned no data for, so they are not requested again.
@@ -34,6 +37,17 @@ Usage (from this directory, conda env "ribbitr")
     # pull it
     python update_env_cache.py --registry ../../size_bd_unified/intermediates/site_registry.csv \
         ../../size_bd_gam/intermediates/site_registry_gam.csv
+    # 1991-2020 reference period for the anomaly normals (decision log 2026-12-21): every
+    # registry cell also needs 1991-01-01 to 2020-12-31. Pass both registries (contrast 00a and
+    # GAM 00f1: the GAM data may use cells the contrast registry lacks). One product at a time is
+    # easier to restart; CHIRTS-ERA5 before 2017 streams at ~20 min per year (run overnight, on
+    # the UCSB VPN). Rerunning the same command resumes at the first unfinished year.
+    python update_env_cache.py --registry ../../size_bd_contrast/intermediates/00a_site_registry.csv \
+        ../../size_bd_contrast/intermediates/00f1_gam_site_registry.csv \
+        --reference-period 1991-01-01 2020-12-31 --products chirts_era5_tmax
+    python update_env_cache.py --registry ../../size_bd_contrast/intermediates/00a_site_registry.csv \
+        ../../size_bd_contrast/intermediates/00f1_gam_site_registry.csv \
+        --reference-period 1991-01-01 2020-12-31 --products chirps
     # one-off: seed the cache from an earlier site-based pull
     python update_env_cache.py --seed outputs/all_sites_combined_chirps_chirts_2026-09-11.csv
 """
@@ -60,8 +74,9 @@ CELL_SIZE = 0.05
 PRODUCTS = {
     "chirps":           {"source": "gee",  "gee_key": "chirps",      "start": "1981-01-01", "end": None},
     "chirts_tmax":      {"source": "gee",  "gee_key": "chirts_tmax", "start": "1983-01-01", "end": "2016-12-31"},
-    "chirts_era5_tmax": {"source": "era5", "era5_key": "tmax",       "start": "2017-01-01", "end": None},
+    "chirts_era5_tmax": {"source": "era5", "era5_key": "tmax",       "start": "1980-01-01", "end": None},
 }
+DEFAULT_PRODUCTS = ["chirps", "chirts_era5_tmax"]
 
 # seed: sites closer than this to a cell edge are left out, as their GEE values
 # may come from the neighbouring cell (see Grid cells above)
@@ -255,30 +270,35 @@ def fetch_gee(gaps: pd.DataFrame, product: str, cache_dir: Path, project: str,
 
 
 def fetch_era5(gaps: pd.DataFrame, product: str, cache_dir: Path) -> None:
-    import chirts_era5_extract as era5
+    """
+    One year at a time: read every gap cell's year (local file, else streamed by tile), keep the
+    gap dates, and append to the cache after each year, so an interrupted run resumes at the
+    first unfinished year (gaps are recomputed from the cache on the next run).
+    """
+    import chirts_era5_stream as stream
 
-    key = PRODUCTS[product]["era5_key"]
-    # one request name per gap, as the extractor keys results by name within a year
-    gaps = gaps.reset_index(drop=True)
-    names = gaps["cell_id"] + "|" + gaps.index.astype(str)
-    sites = pd.DataFrame({
-        "site_name": names,
-        "longitude": [cell_center(c)[0] for c in gaps["cell_id"]],
-        "latitude": [cell_center(c)[1] for c in gaps["cell_id"]],
-        "start_date": gaps["start"],
-        "end_date": gaps["end"],
-    })
-    results = era5.extract_timeseries(sites=sites, product=key, local_dir=str(ERA5_DIR), combined=False)
-    frames = []
-    for name, row in zip(names, gaps.itertuples(index=False)):
-        df = results.get(name)
-        if df is None or df.empty:
-            log.warning(f"  {row.cell_id} {product}: nothing returned; left uncached")
-            continue
-        got = df[key].loc[row.start:row.end]
-        frames.append(_with_missing(row.cell_id, row.start, row.end, got, product))
-    if frames:
-        append_cache(cache_dir, product, pd.concat(frames, ignore_index=True))
+    years = sorted({y for g in gaps.itertuples(index=False)
+                    for y in range(g.start.year, g.end.year + 1)})
+    log.info(f"  {product}: {len(years)} year(s), {years[0]}-{years[-1]}; "
+             f"local files for {sum(stream.local_file(ERA5_DIR, y) is not None for y in years)}")
+    for year in years:
+        y0, y1 = pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31)
+        part = gaps[(gaps["start"] <= y1) & (gaps["end"] >= y0)]
+        cell_list = part["cell_id"].unique()
+        centers = np.array([cell_center(c) for c in cell_list])
+        cells = pd.DataFrame({"cell_id": cell_list, "lon": centers[:, 0], "lat": centers[:, 1]})
+        got = stream.extract_year(year, cells, local_dir=ERA5_DIR)
+        by_cell = {c: d.set_index("date")["value"] for c, d in got.groupby("cell_id")}
+        frames = []
+        for row in part.itertuples(index=False):
+            s0, s1 = max(row.start, y0), min(row.end, y1)
+            series = by_cell.get(row.cell_id)
+            if series is None or series.loc[s0:s1].dropna().empty:
+                log.warning(f"  {row.cell_id} {product} {year}: nothing returned; left uncached")
+                continue
+            frames.append(_with_missing(row.cell_id, s0, s1, series.loc[s0:s1], product))
+        if frames:
+            append_cache(cache_dir, product, pd.concat(frames, ignore_index=True))
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +339,10 @@ def main():
     parser.add_argument("--registry", nargs="+", type=Path,
                         help="site registry CSV(s): site, latitude, longitude, date_min, date_max")
     parser.add_argument("--cache-dir", type=Path, default=HERE / "env_cache")
-    parser.add_argument("--products", nargs="+", default=list(PRODUCTS), choices=list(PRODUCTS))
+    parser.add_argument("--products", nargs="+", default=DEFAULT_PRODUCTS, choices=list(PRODUCTS))
+    parser.add_argument("--reference-period", nargs=2, metavar=("START", "END"),
+                        help="also cover these dates for every registry cell (e.g. 1991-01-01 "
+                             "2020-12-31, the anomaly normals' reference period)")
     parser.add_argument("--buffer-days", type=int, default=366,
                         help="days before each site's first sample to cover (default 366, for "
                              "the 30-day and 52-week windows)")
@@ -342,6 +365,12 @@ def main():
         regs.append(reg)
     reg = pd.concat(regs, ignore_index=True)
     need = reg[["cell_id", "start", "end"]]
+    if args.reference_period:
+        ref = pd.DataFrame({"cell_id": reg["cell_id"].unique()})
+        ref["start"], ref["end"] = (pd.Timestamp(d) for d in args.reference_period)
+        need = pd.concat([need, ref], ignore_index=True)
+        log.info(f"reference period {args.reference_period[0]} to {args.reference_period[1]} "
+                 f"added for {len(ref)} cells")
 
     for product in args.products:
         cached = read_cache(args.cache_dir, product)

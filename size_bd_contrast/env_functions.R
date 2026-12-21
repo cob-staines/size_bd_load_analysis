@@ -15,7 +15,7 @@ read_site_cells = function(cells_file, sites) {
   site_cells
 }
 
-# daily CHIRPS precipitation and CHIRTS tmax per cell, with rolling windows and past-year weekly SDs
+# daily CHIRPS precipitation and CHIRTS-ERA5 tmax per cell, with rolling windows and past-year weekly SDs
 build_env_agg = function(cell_ids,
                          cache_dir = here("python", "environmental_timeseries_pull", "env_cache")) {
   read_env = function(product) {
@@ -24,10 +24,12 @@ build_env_agg = function(cell_ids,
       transmute(cell_id, date = as.Date(date), value)
   }
 
-  # CHIRTS tmax from GEE through 2016, from CHIRTS-ERA5 from 2017
+  # temperature from CHIRTS-ERA5 for all years (2026-12-21; README decision log). Before, GEE CHIRTS
+  # through 2016 was joined to CHIRTS-ERA5 from 2017; the legacy chirts_tmax cache now overlaps
+  # chirts_era5_tmax for 1991-2016, so reading both would duplicate cell-days in the join below.
   env_daily = full_join(
     read_env("chirps") %>% dplyr::rename(precipitation_mm = value),
-    bind_rows(read_env("chirts_tmax"), read_env("chirts_era5_tmax")) %>%
+    read_env("chirts_era5_tmax") %>%
       dplyr::rename(temperature_max_c = value),
     by = c("cell_id", "date")) %>%
     # one row per calendar day, so the rolling windows below span calendar days

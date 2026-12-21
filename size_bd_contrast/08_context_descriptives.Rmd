@@ -403,8 +403,8 @@ flag marks the extreme. Nothing here touches Bd.
 
 ```{r lag-windows}
 # daily weather per 0.05 degree cell (the grid the model data uses): CHIRPS precipitation and
-# CHIRTS daily max temperature (CHIRTS through 2016, CHIRTS-ERA5 from 2017: a window spanning
-# the switch mixes the two products). windows end on the swab date (right-aligned, as the model
+# CHIRTS-ERA5 daily max temperature for all years (2026-12-21; before, CHIRTS through 2016 was
+# joined to CHIRTS-ERA5 from 2017). windows end on the swab date (right-aligned, as the model
 # data's 10- and 30-day columns): temperature = mean daily max over the window, precipitation =
 # sum over the window.
 lag_windows = c(1, 7, 10, 14, 30, 60, 90, 180, 365)
@@ -419,10 +419,9 @@ read_env = function(product) {
 }
 
 precip_daily = read_env("chirps")
-temp_daily = bind_rows(read_env("chirts_tmax"), read_env("chirts_era5_tmax"))
+temp_daily = read_env("chirts_era5_tmax")
 
-# the two temperature products should not overlap (expected: 0 duplicated cell-days); if they
-# do, the duplicates are averaged
+# one value per cell-day expected (0 duplicated cell-days); any duplicates would be averaged
 temp_daily %>% count(cell_id, date) %>% filter(n > 1) %>% nrow()
 temp_daily = temp_daily %>%
   group_by(cell_id, date) %>%
