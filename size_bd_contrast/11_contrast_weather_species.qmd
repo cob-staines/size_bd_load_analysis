@@ -30,10 +30,21 @@ and the anomaly comparison in `04`, README decision log):
 - **models**: one per component (prevalence, load), each species with its own intercept and
   slopes (fixed effects, no pooling: with 3-5 species an across-species sd would be prior-
   dominated), population and population-year random intercepts, residual sd shared across
-  species.
+  species. Two forms of the seasonal term, reported side by side (added 2026-12-22):
+  - *linear*: day of year as a straight line per species;
+  - *quadratic*: plus a per-species curvature term (`doy2_c`), so the contrast can rise and fall
+    within a season (seasonal effects need not be monotone). In this model `doy_c` is the slope
+    at the population's average sampling date.
 - **reporting**: every species x component x weather slope (16 with the counts above): posterior
   median, 50 / 95% intervals, pd, support label (`f_draw_agg`). Exploratory: no correction for
-  multiple slopes; about 1 in 20 slopes would show "strong" support by chance alone.
+  multiple slopes; about 1 in 20 slopes would show "strong" support by chance alone. Weather
+  slopes from the two seasonal forms are compared side by side; where they differ, the quadratic
+  is the better description of season for that species (residual check below).
+
+History: the linear fits were run first (2026-12-22). A residual check showed a mid-season hump
+for *R. sierrae* (load, and weaker for prevalence), which a straight line cannot follow; the
+quadratic form, which the analyst had intended from the start but which was not in the written
+design, was then added (README decision log 2026-12-22).
 
 Run order: `00b_model_data.Rmd`, `01_contrast_tiers.Rmd` (species table),
 `10_contrast_weather_anomaly.Rmd` (anomalies), then this script. Fits are small (hundreds of
@@ -140,7 +151,11 @@ prepare = function(ev) {
     group_by(taxon_capture, population) %>%
     mutate(temp_c = temp_anom - mean(temp_anom),
            precip_c = precip_anom - mean(precip_anom),
-           doy_c = (doy - mean(doy)) / 10) %>%
+           doy_c = (doy - mean(doy)) / 10,
+           # curvature term, in (10 days)^2. centered within population like the others, so each
+           # species' intercept still means "the contrast at its populations' average date and
+           # anomalies". a negative coefficient = a hump (the contrast is highest mid-season)
+           doy2_c = doy_c^2 - mean(doy_c^2)) %>%
     ungroup() %>%
     mutate(species = factor(taxon_capture))
 }
@@ -185,14 +200,25 @@ weather_formula = bf(contrast | se(se, sigma = TRUE) ~
                        0 + species + species:temp_c + species:precip_c + species:doy_c +
                        (1 | species:population) + (1 | species:pop_year))
 
+# the quadratic form: the same plus each species' curvature in day of year
+#   species:doy2_c                   a parabola per species; with doy_c it can describe a rise
+#                                    then a fall (or the reverse) within the sampled season. the
+#                                    peak (or trough) is at doy_c = -b_doy / (2 * b_doy2), in units
+#                                    of 10 days from the population's average date
+weather_formula_doy2 = bf(contrast | se(se, sigma = TRUE) ~
+                            0 + species + species:temp_c + species:precip_c + species:doy_c +
+                            species:doy2_c +
+                            (1 | species:population) + (1 | species:pop_year))
+
 # priors on the contrast scale (logit for prevalence, log load for load), as in 04:
 # species contrasts normal(0, 2) / normal(0, 3); slopes normal(0, 0.5) (a 1 deg C, one doubling
 # or 10-day step moving the contrast by more than ~1 unit is implausible); sds exponential(1)
 # brms has no class-level prior for "interaction terms only", so set the slopes coefficient by
 # coefficient: intercepts (species*) keep normal(0, contrast_sd), slopes (species*:*) get
-# normal(0, 0.5)
-weather_priors = function(data, contrast_sd) {
-  coefs = get_prior(weather_formula, data = data, family = gaussian()) %>%
+# normal(0, 0.5). the curvature terms (species*:doy2_c) are caught by the same rule: 0.5 per
+# (10 days)^2 allows a bend of ~4.5 units over +-30 days, wide for these contrasts
+weather_priors = function(formula, data, contrast_sd) {
+  coefs = get_prior(formula, data = data, family = gaussian()) %>%
     filter(class == "b", coef != "") %>%
     pull(coef)
   slope_coefs = coefs[grepl(":", coefs)]
@@ -202,33 +228,49 @@ weather_priors = function(data, contrast_sd) {
     set_prior("exponential(1)", class = "sigma"))
 }
 
-fit_weather = function(data, contrast_sd, name) {
-  brm(weather_formula, data = data, family = gaussian(),
-      prior = weather_priors(data, contrast_sd),
+fit_weather = function(formula, data, contrast_sd, name) {
+  brm(formula, data = data, family = gaussian(),
+      prior = weather_priors(formula, data, contrast_sd),
       control = list(adapt_delta = 0.99, max_treedepth = 12),
       chains = 4, iter = 4000, warmup = 2000, seed = 128, cores = 4, backend = "cmdstanr",
       file = file.path(weather_dir, name), file_refit = "on_change")
 }
 
+# linear (run 2026-12-22; its saved files are reused, the doy2_c column added to the data is not
+# in its formula, so on_change does not refit) and quadratic
 weather_fits = list(
-  prevalence = fit_weather(model_data$prevalence, 2, "weather_species_prevalence"),
-  load       = fit_weather(model_data$load,       3, "weather_species_load"))
+  prevalence = fit_weather(weather_formula, model_data$prevalence, 2, "weather_species_prevalence"),
+  load       = fit_weather(weather_formula, model_data$load,       3, "weather_species_load"))
+weather_fits_doy2 = list(
+  prevalence = fit_weather(weather_formula_doy2, model_data$prevalence, 2, "weather_species_prevalence_doy2"),
+  load       = fit_weather(weather_formula_doy2, model_data$load,       3, "weather_species_load_doy2"))
+
+# all four fits in one list, named "<model>.<part>", for the summaries below
+all_fits = c(set_names(weather_fits, paste0("linear.", names(weather_fits))),
+             set_names(weather_fits_doy2, paste0("quadratic.", names(weather_fits_doy2))))
 
 # sampler checks (targets in conv_check)
-map_dfr(weather_fits, conv_check, .id = "fit")
+map_dfr(all_fits, conv_check, .id = "fit")
 
-# the priors actually used (check the slopes got normal(0, 0.5))
-map(weather_fits, ~ prior_summary(.x) %>% filter(class == "b") %>% distinct(prior, coef) %>% head(4))
+# the priors actually used (check the slopes and curvatures got normal(0, 0.5))
+map(all_fits, ~ prior_summary(.x) %>% filter(class == "b", coef != "") %>% count(prior))
+
+# within populations, doy_c and doy2_c should be only weakly related (sampling roughly symmetric
+# around each population's average date); a strong correlation makes the slope at the average
+# date and the curvature hard to separate
+imap_dfr(model_data, ~ .x %>% group_by(taxon_capture) %>%
+           summarise(part = .y, cor_doy_doy2 = round(cor(doy_c, doy2_c), 2), .groups = "drop"))
 ```
 
 # Results
 ```{r}
-#| fig-height: 5
-#| fig-width: 10
+#| fig-height: 6
+#| fig-width: 9
 
 # per-species slopes: change in the contrast per 1 deg C (temperature), per doubling of 10-day
-# precipitation, per 10 days (day of year). b_species<name>:<term>
-slope_draws = imap_dfr(weather_fits, function(fit, part) {
+# precipitation, per 10 days (day of year; in the quadratic model, the slope at the population's
+# average date), per (10 days)^2 (curvature). b_species<name>:<term>
+get_slope_draws = function(fit, part) {
   as_draws_df(fit, variable = "^b_species.*:", regex = TRUE) %>%
     as_tibble() %>%
     select(starts_with("b_")) %>%
@@ -237,65 +279,211 @@ slope_draws = imap_dfr(weather_fits, function(fit, part) {
     mutate(part = part,
            taxon_capture = str_match(coef, "^b_species(.*):")[, 2],
            term = str_match(coef, ":(.*)$")[, 2])
+}
+
+slope_draws = imap_dfr(all_fits, function(fit, name) {
+  get_slope_draws(fit, str_split_i(name, "\\.", 2)) %>%
+    mutate(model = str_split_i(name, "\\.", 1))
 })
 
 (slope_summary = slope_draws %>%
-  f_draw_agg(c("part", "taxon_capture", "term"), "slope") %>%
+  f_draw_agg(c("model", "part", "taxon_capture", "term"), "slope") %>%
   mutate(across(where(is.double), ~ round(.x, 3))) %>%
-  arrange(part, term, taxon_capture))
+  arrange(part, term, taxon_capture, model))
 
 term_labels = c(temp_c = "temperature anomaly (per 1 deg C)",
                 precip_c = "precipitation anomaly (per doubling)",
-                doy_c = "day of year (per 10 days)")
+                doy_c = "day of year (per 10 days)",
+                doy2_c = "day-of-year curvature (per (10 days)^2)")
 
+# the main figure: weather slopes only, both seasonal forms. the day-of-year terms are controls
+# here (season is described by 03); they are in the table above and the seasonal-curve figure
 weather_plot = slope_summary %>%
-  mutate(term = factor(term_labels[term], levels = term_labels),
+  filter(term %in% c("temp_c", "precip_c")) %>%
+  mutate(term = factor(term_labels[term], levels = term_labels[c("temp_c", "precip_c")]),
          part = factor(part, levels = c("prevalence", "load")),
+         model = factor(model, levels = c("linear", "quadratic")),
          species = species_label(taxon_capture)) %>%
-  ggplot(aes(y = species)) +
+  ggplot(aes(y = species, colour = model)) +
   geom_vline(xintercept = 0, linetype = "dashed") +
-  geom_linerange(aes(xmin = slope_lower_95, xmax = slope_upper_95)) +
-  geom_linerange(aes(xmin = slope_lower_50, xmax = slope_upper_50), linewidth = 1.5) +
-  geom_point(aes(x = slope_median), size = 2) +
-  facet_grid(part ~ term, scales = "free", space = "free_y") +
+  geom_linerange(aes(xmin = slope_lower_95, xmax = slope_upper_95),
+                 position = position_dodge(width = 0.6)) +
+  geom_linerange(aes(xmin = slope_lower_50, xmax = slope_upper_50), linewidth = 1.5,
+                 position = position_dodge(width = 0.6)) +
+  geom_point(aes(x = slope_median), size = 2, position = position_dodge(width = 0.6)) +
+  facet_grid(part ~ term, scales = "free_y", space = "free_y") +
+  scale_colour_manual(values = c(linear = "grey55", quadratic = "black"),
+                      name = "day-of-year term in the model") +
   labs(x = "change in the subadult - adult contrast (logit for prevalence, log load for load)",
        y = NULL,
-       subtitle = "posterior median, 50% and 95% intervals; season removed by construction") +
+       subtitle = paste("posterior median, 50% and 95% intervals; weather as anomalies from",
+                        "1991-2020 normals for the date")) +
   theme_classic() +
-  theme(axis.text.y = element_text(face = "italic"))
+  theme(axis.text.y = element_text(face = "italic"), legend.position = "bottom")
 weather_plot
 
 ggsave(file.path(figures_dir, "11_weather_species_slopes.png"), weather_plot,
-       width = 10, height = 5, dpi = 300)
+       width = 9, height = 6, dpi = 300)
 write_csv(slope_summary, file.path(intermediates_dir, "11_weather_species_slopes.csv"))
 
-# event-to-event (sigma), population and population-year sds per component
-map_dfr(weather_fits, function(fit) {
+# do the weather slopes depend on the seasonal form? per weather slope: the shift in median
+# between the two models, as a share of the linear 95% interval width, and whether the support
+# label changes. a shift above ~0.25 or a changed label means the seasonal form matters for that
+# species' weather slope
+(weather_compare = slope_summary %>%
+  filter(term %in% c("temp_c", "precip_c")) %>%
+  select(model, part, taxon_capture, term, slope_median, slope_lower_95, slope_upper_95,
+         slope_pd, slope_support) %>%
+  pivot_wider(names_from = model,
+              values_from = c(slope_median, slope_lower_95, slope_upper_95, slope_pd, slope_support)) %>%
+  mutate(shift = slope_median_quadratic - slope_median_linear,
+         shift_share = round(abs(shift) / (slope_upper_95_linear - slope_lower_95_linear), 2),
+         label_changed = slope_support_linear != slope_support_quadratic) %>%
+  select(part, taxon_capture, term, slope_median_linear, slope_median_quadratic, shift_share,
+         slope_pd_linear, slope_pd_quadratic, slope_support_linear, slope_support_quadratic,
+         label_changed) %>%
+  arrange(desc(shift_share)))
+
+# where in the season the quadratic peaks (or bottoms out), in days from the population's
+# average date: -b_doy / (2 * b_doy2) * 10, per draw. only meaningful where the curvature is
+# informed; reported with the share of draws in which the turning point falls inside the
+# species' sampled range (otherwise the curve is just bending, not turning, over the data)
+doy_range = imap_dfr(model_data, ~ .x %>% group_by(taxon_capture) %>%
+                       summarise(part = .y, days_min = min(doy_c) * 10, days_max = max(doy_c) * 10,
+                                 .groups = "drop"))
+(turning_points = slope_draws %>%
+  filter(model == "quadratic", term %in% c("doy_c", "doy2_c")) %>%
+  select(.draw, part, taxon_capture, term, slope) %>%
+  pivot_wider(names_from = term, values_from = slope) %>%
+  mutate(turn_days = -doy_c / (2 * doy2_c) * 10) %>%
+  left_join(doy_range, by = c("part", "taxon_capture")) %>%
+  group_by(part, taxon_capture) %>%
+  summarise(curvature_median = round(median(doy2_c), 3),
+            p_hump = round(mean(doy2_c < 0), 3),
+            turn_days_median = round(median(turn_days)),
+            p_turn_in_range = round(mean(turn_days >= days_min & turn_days <= days_max), 2),
+            days_min = round(first(days_min)), days_max = round(first(days_max)),
+            .groups = "drop"))
+
+# the seasonal shape from the quadratic fits: change in the contrast relative to the population's
+# average sampling date, b_doy * x + b_doy2 * x^2 (x in 10-day units; the centering constant of
+# doy2_c cancels in a difference from x = 0), per draw, over the days each species was sampled
+# (5th-95th percentile of its within-population days, so the ends do not rest on one or two
+# events). median and 95% band. read: the gap's change through the season, not its level
+season_grid = imap_dfr(model_data, function(d, part) {
+  d %>%
+    group_by(taxon_capture) %>%
+    summarise(lo = quantile(doy_c, 0.05), hi = quantile(doy_c, 0.95), .groups = "drop") %>%
+    rowwise() %>%
+    reframe(taxon_capture, x = seq(lo, hi, length.out = 50)) %>%
+    mutate(part = part)
+})
+season_curves = slope_draws %>%
+  filter(model == "quadratic", term %in% c("doy_c", "doy2_c")) %>%
+  select(.draw, part, taxon_capture, term, slope) %>%
+  pivot_wider(names_from = term, values_from = slope) %>%
+  inner_join(season_grid, by = c("part", "taxon_capture"), relationship = "many-to-many") %>%
+  mutate(change = doy_c * x + doy2_c * x^2) %>%
+  group_by(part, taxon_capture, x) %>%
+  summarise(median = median(change), lower_95 = quantile(change, 0.025),
+            upper_95 = quantile(change, 0.975), .groups = "drop")
+
+season_plot = season_curves %>%
+  mutate(part = factor(part, levels = c("prevalence", "load")),
+         species = species_label(taxon_capture)) %>%
+  ggplot(aes(x * 10, median)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_ribbon(aes(ymin = lower_95, ymax = upper_95), fill = "grey80") +
+  geom_line() +
+  facet_wrap(~ part + species, scales = "free", ncol = 4,
+             labeller = labeller(species = label_wrap_gen(25))) +
+  labs(x = "days from the population's average sampling date",
+       y = "change in the subadult - adult contrast\n(logit for prevalence, log load for load)",
+       subtitle = paste("quadratic day-of-year term; posterior median and 95% interval, relative",
+                        "to the average date; 5th-95th percentile of sampled days")) +
+  theme_bw() +
+  theme(strip.text = element_text(face = "italic"))
+season_plot
+ggsave(file.path(figures_dir, "11_weather_species_season.png"), season_plot,
+       width = 12, height = 6, dpi = 300)
+
+# event-to-event (sigma), population and population-year sds per fit. curvature that the linear
+# model missed sits in sigma (and the population-year sd), so these may drop in the quadratic
+map_dfr(all_fits, function(fit) {
   posterior_summary(fit, variable = c("sigma", "sd_species:population__Intercept",
                                       "sd_species:pop_year__Intercept"),
                     probs = c(0.025, 0.975)) %>%
     as_tibble(rownames = "parameter")
-}, .id = "part")
+}, .id = "fit") %>%
+  mutate(across(where(is.double), ~ round(.x, 3)))
+
+# do the data prefer the curve? expected predictive accuracy (PSIS-LOO), per component. a
+# difference smaller than ~2 se is not a preference either way. events with high pareto-k (one
+# event pulling a population's estimate) are flagged by loo itself
+map(c(prevalence = "prevalence", load = "load"),
+    ~ loo_compare(list(linear = loo(weather_fits[[.x]]), quadratic = loo(weather_fits_doy2[[.x]]))))
 ```
 
 # Checks
 ```{r}
+#| fig-height: 6
+#| fig-width: 12
+
 # 1. is a residual sd shared across species reasonable? standardized residuals by species: a
 #    species with sd far from 1 has more (or less) unexplained variation than the shared sigma
 #    assumes, and its intervals are too narrow (or too wide)
-imap_dfr(weather_fits, function(fit, part) {
+imap_dfr(all_fits, function(fit, name) {
   d = fit$data
   mu = colMeans(posterior_epred(fit))
   sig = mean(as_draws_df(fit, variable = "sigma")$sigma)
-  tibble(part = part, species = d$species,
+  tibble(fit = name, species = d$species,
          z = (d$contrast - mu) / sqrt(sig^2 + d$se^2))
 }) %>%
-  group_by(part, species) %>%
-  summarise(n = n(), sd_z = round(sd(z), 2), .groups = "drop")
+  group_by(fit, species) %>%
+  summarise(n = n(), sd_z = round(sd(z), 2), .groups = "drop") %>%
+  pivot_wider(names_from = fit, values_from = sd_z)
 
-# 2. prior sensitivity of the slopes (power-scaling; no refit)
+# 2. is the seasonal term's shape adequate? residuals against day of year, per species. the
+#    residual keeps the population effect but not the population-year effect, so curvature
+#    within a season is not absorbed by year offsets. a flat smoother = the form is adequate.
+#    (2026-12-22: under the linear form R. sierrae showed a mid-season hump: binned mean
+#    residuals, load -0.44 / +0.78 / -0.38 by thirds of the season; prevalence +0.08 / +0.44 /
+#    -0.02. this check prompted the quadratic form)
+doy_residuals = imap_dfr(all_fits, function(fit, name) {
+  d = fit$data
+  fit_pop = fitted(fit, re_formula = ~ (1 | species:population))[, "Estimate"]
+  tibble(model = str_split_i(name, "\\.", 1), part = str_split_i(name, "\\.", 2),
+         species = species_label(d$species), days = d$doy_c * 10,
+         residual = d$contrast - fit_pop, se = d$se)
+})
+
+# the same binned summary for both forms: mean residual by thirds of the season
+doy_residuals %>%
+  group_by(model, part, species) %>%
+  mutate(third = ntile(days, 3)) %>%
+  group_by(model, part, species, third) %>%
+  summarise(mean_residual = round(mean(residual), 2), .groups = "drop") %>%
+  pivot_wider(names_from = third, names_prefix = "third_", values_from = mean_residual)
+
+doy_residuals %>%
+  ggplot(aes(days, residual, colour = model)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(data = ~ filter(.x, model == "linear"), aes(size = 1 / se), alpha = 0.3,
+             colour = "grey40") +
+  geom_smooth(method = "loess", formula = y ~ x, span = 1, se = FALSE) +
+  facet_wrap(~ part + species, scales = "free", ncol = 4) +
+  scale_size(range = c(0.5, 2.5), guide = "none") +
+  scale_colour_manual(values = c(linear = "firebrick", quadratic = "black"),
+                      name = "day-of-year term") +
+  labs(x = "day of year, centered within population (days)",
+       y = "residual (contrast - fitted, population effect kept)",
+       subtitle = "points: linear-model residuals; lines: loess of each model's residuals") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+# 3. prior sensitivity of the slopes (power-scaling; no refit)
 if (requireNamespace("priorsense", quietly = TRUE)) {
-  map(weather_fits, function(fit) {
+  map(all_fits, function(fit) {
     slopes = grep("^b_species.*:", variables(fit), value = TRUE)
     priorsense::powerscale_sensitivity(fit, variable = slopes)
   })

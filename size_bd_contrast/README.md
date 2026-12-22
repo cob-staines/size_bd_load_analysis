@@ -1065,8 +1065,8 @@ species; all four fits R-hat 1.00, no divergences, ESS > 1000). Raw (same events
   sensitivity to pre-sampling weather once seasonal timing is removed; the one weather
   association meeting the rule is with overall load in *R. cascadae* (both age classes together).
 
-**Weather slopes per species** (Q5, `11_contrast_weather_species.qmd`; planned 2026-12-21, not
-run; replaces the per-draw regressions in `10` and the anomaly comparison in `04` as the Q5
+**Weather slopes per species** (Q5, `11_contrast_weather_species.qmd`; planned 2026-12-21; linear
+and quadratic forms run 2026-12-22; replaces the per-draw regressions in `10` and the anomaly comparison in `04` as the Q5
 weather analysis). Framing: an exploratory demonstration of how a weather pattern in the contrast
 can be looked for without assuming seasonal variation is driven by weather; not an exhaustive
 test of whether weather matters in any species. Fixed before the run:
@@ -1081,17 +1081,66 @@ test of whether weather matters in any species. Fixed before the run:
   events; species with >= 10 such events. 2026-11-12 data: prevalence *R. sierrae* 162 events
   (25 populations), *R. cascadae* 83 (7), *R. muscosa* 65 (12), *L. clamitans* 28 (6),
   *S. flotator* 13 (3); load *R. sierrae* 103 (21), *R. cascadae* 47 (7), *R. muscosa* 14 (5).
-  Next below: *C. panamensis* 9 prevalence events, *L. clamitans* 9 load events.
+  Next below: *C. panamensis* 9 prevalence events, *L. clamitans* 9 load events. With the
+  1991-2020 anomalies (every event usable) the fits use prevalence 355 events in 54 populations
+  (*R. sierrae* 166), load 168 in 34 (*R. sierrae* 107); the other counts are unchanged.
 - *model*, one per component: `contrast | se(se, sigma = TRUE) ~ 0 + species +
   species:(temp_c + precip_c + doy_c) + (1 | species:population) + (1 | species:pop_year)`.
   Species slopes as fixed effects (no pooling: with 3-5 species an across-species sd would be
   prior-dominated); sigma and the population and population-year sds shared across species.
   Priors as in `04`: species contrasts normal(0, 2) / normal(0, 3), slopes normal(0, 0.5), sds
   and sigma exponential(1).
+- *seasonal form* (added 2026-12-22, decision log): each component is fitted twice, reported side
+  by side. *Linear*: the model above. *Quadratic*: plus `species:doy2_c` (doy_c^2, centered
+  within population; per (10 days)^2; prior normal(0, 0.5)), so the contrast can rise and fall
+  within a season; `doy_c` is then the slope at the population's average date. Weather slopes
+  are compared between the two (shift in median as a share of the linear 95% interval width,
+  support label changes); where they differ, the quadratic is the better description of season.
+  Also reported: the curvature per species, where the curve turns (and whether inside the sampled
+  range), the sds, and PSIS-LOO between the forms.
 - *reporting*: every species x component x weather slope (16) as median, 50 / 95% intervals, pd
   and `f_draw_agg` support label; one forest-plot figure. No multiplicity correction (exploratory);
   about 1 in 20 slopes would reach "strong" by chance. Checks: standardized residual sd per
-  species (is a shared sigma reasonable), power-scaling prior sensitivity of the slopes.
+  species (is a shared sigma reasonable), residuals against day of year per species (is the
+  seasonal form adequate; added 2026-12-22), power-scaling prior sensitivity of the slopes.
+- *results, linear form* (2026-12-22; 4 chains x 2000 draws, no divergences, R-hat <= 1.003,
+  bulk ESS >= 1346): no weather slope reaches pd 0.95; the two highest are *R. cascadae*
+  prevalence vs precipitation (-0.14 logit per doubling, 95% -0.32 to 0.03, pd 0.945) and
+  *R. muscosa* prevalence vs temperature (-0.29 per deg C, -0.70 to 0.11, pd 0.92; prior-
+  sensitive). 2 of 16 at pd >= 0.9, about the 3 expected by chance. Day of year: *R. sierrae*
+  load +0.33 log load per 10 days (0.16 to 0.50, pd 1.00), prevalence +0.07 (pd 0.945). Prevalence
+  contrasts are mostly sampling noise (event se 1.2-1.7 logits, about the spread of the contrasts;
+  sigma 0.21, 0.01 to 0.52); load has large unexplained event-to-event variation (sigma 1.68,
+  1.34 to 2.01). Prior-sensitive slopes (power-scaling): *R. muscosa* (prevalence temperature;
+  load temperature, precipitation, day of year) and *S. flotator* (prevalence temperature,
+  precipitation). The residual check showed a mid-season hump for *R. sierrae* (below), so these
+  are reported alongside the quadratic form.
+- *results, quadratic form* (2026-12-22; no divergences, R-hat <= 1.005, bulk ESS >= 923):
+  - weather slopes: medians move by at most 0.09 of the linear 95% interval width; 3 support
+    labels change, all near the weak / none boundary (*R. muscosa* load precipitation weak ->
+    none, pd 0.83 -> 0.75; *L. clamitans* and *R. muscosa* prevalence precipitation none -> weak,
+    pd 0.71 -> 0.79 and 0.74 -> 0.80). By the rule, both forms are reported; in substance the
+    weather result is unchanged: no slope reaches pd 0.95 (highest *R. muscosa* prevalence
+    temperature -0.31 per deg C [-0.71, 0.09], pd 0.94; *R. cascadae* prevalence precipitation
+    -0.14 per doubling [-0.32, 0.04], pd 0.93).
+  - season: *R. sierrae* load curvature -0.109 per (10 days)^2 [-0.178, -0.039] (pd 0.998),
+    slope at the average date +0.29 per 10 days [0.12, 0.46]; turning point ~13 days after the
+    population's average date (inside the sampled range in 98% of draws). The gap rises by ~3
+    log units from 40 days before the average date to the peak, then changes little (~-0.5 by
+    +35 days; the downturn rests on few late events). *R. sierrae* prevalence the same shape,
+    weaker (curvature -0.032 [-0.069, 0.005], pd 0.95). *L. clamitans* prevalence curvature
+    +0.010 [0.000, 0.020] over a ~280-day range with slope and curvature entangled (r = -0.55):
+    not interpreted. Others near 0 or prior-sensitive (*R. muscosa* load).
+  - LOO: load prefers the quadratic by 4.7 (se 2.8; 3 events with pareto k > 0.7, so rough);
+    prevalence no preference (-0.7, se 2.6). Load sigma 1.68 -> 1.55.
+  - residuals vs day of year: *R. sierrae* load smoother now nearly flat (thirds -0.29 / +0.46 /
+    -0.17, from -0.44 / +0.78 / -0.38); the *S. flotator* mid-season bump (13 events) remains.
+  - prior-sensitive (power-scaling): the same species as the linear form, *R. muscosa* (prevalence
+    temperature; all load terms) and *S. flotator* (prevalence temperature, precipitation).
+  - presentation: weather slopes (both forms) as the figure; the day-of-year terms are controls
+    here and season is described by `03` ("Patterns across the season and years"). The
+    *R. sierrae* seasonal shape is a cross-check of `03` by a different route (empirical, within
+    population across years; `03`: partially pooled, within site-year).
 - *what it gives up*: the separate between-year slope (one slope per variable mixes between-year
   and within-season variation; population-years remain as an intercept); the intercept (overall
   infection) question. The earlier `10` and `04` anomaly results stay recorded above and are
@@ -1196,8 +1245,8 @@ species).
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
-| `10_contrast_weather_anomaly.Rmd` | weather anomalies only (since 2026-12-21): per-cell 1991-2020 day-of-year normals (6 harmonics) from the weather cache, swab and unit anomalies, normal and coverage checks, comparison with the 2026-12-16 anomalies (`10_anomaly_events_2026-12-16.csv`); no models, no Bd; writes `10_anomaly_cells.csv`, `10_anomaly_units.csv`, `10_anomaly_events.csv` (for `11`), `figures/10_anomaly_normals.png`. The per-draw regressions (run 2026-12-16) are in git, commit e8e7816 | rewritten 2026-12-21, not run (needs the 1991-2020 pulls) |
-| `11_contrast_weather_species.qmd` | Q5 weather analysis (Downstream models, "Weather slopes per species"): empirical contrasts of co-sampled events vs within-population anomalies and day of year, species-specific slopes, one brms fit per component; writes `11_weather_species_slopes.csv`, `figures/11_weather_species_slopes.png` | drafted 2026-12-21, not run (needs the 1991-2020 anomalies from `10`) |
+| `10_contrast_weather_anomaly.Rmd` | weather anomalies only (since 2026-12-21): per-cell 1991-2020 day-of-year normals (6 harmonics) from the weather cache, swab and unit anomalies, normal and coverage checks, comparison with the 2026-12-16 anomalies (`10_anomaly_events_2026-12-16.csv`); no models, no Bd; writes `10_anomaly_cells.csv`, `10_anomaly_units.csv`, `10_anomaly_events.csv` (for `11`), `figures/10_anomaly_normals.png`. The per-draw regressions (run 2026-12-16) are in git, commit e8e7816 | run 2026-12-22 (all 481 cells and 4167 events usable) |
+| `11_contrast_weather_species.qmd` | Q5 weather analysis (Downstream models, "Weather slopes per species"): empirical contrasts of co-sampled events vs within-population anomalies and day of year, species-specific slopes, one brms fit per component and seasonal form (linear, quadratic); weather-slope comparison between the forms, turning points, residual vs day-of-year check; writes `11_weather_species_slopes.csv` (both forms, `model` column), `figures/11_weather_species_slopes.png` (weather slopes, both forms), `figures/11_weather_species_season.png` (quadratic seasonal curves per species) | run 2026-12-22 (both forms) |
 | `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
 | `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
 | `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
@@ -1775,6 +1824,31 @@ Dated one-liners; the reasoning is in the linked sections.
   earlier results reported, no emphasis on the one weak earlier lead (prevalence, between-year
   precipitation). Data constraint: co-sampled events limit any design to 5 species (prevalence)
   and 3 (load).
+- 2026-12-22: `10` and `11` (linear form) run on the 1991-2020 anomalies (results: Downstream
+  models, "Weather slopes per species"). Against the 2026-12-16 anomalies: temperature r = 0.86
+  in both periods, mean shift +0.72 deg C from 2017 (same product, so the normal alone: the
+  sampling years were warm relative to 1991-2020) and +0.33 deg C before 2017; precipitation
+  r = 0.96-0.98. A check of `11`'s residuals against day of year (run after the results, on the
+  saved fits) showed that a straight line does not follow the season for *R. sierrae*: mean
+  residual by thirds of the season, load -0.44 / +0.78 / -0.38 (se ~0.3), prevalence +0.08 /
+  +0.44 / -0.02 (se ~0.2); flat for *R. cascadae* and *R. muscosa*; too few events to judge for
+  *S. flotator*, *L. clamitans* and *R. muscosa* load. Anomalies correlate only weakly with day
+  of year squared (|r| <= 0.25), so any bias in the weather slopes should be small. A quadratic
+  day-of-year form was added and is reported alongside the linear one: the analyst had intended a
+  curved seasonal term from the start (seasonal effects need not be monotone) but this was not in
+  the written design, so it is recorded as added after the linear results. Both forms are
+  reported; the weather slopes are compared between them. Note: within-population correlation of
+  doy_c and doy2_c is -0.55 for *L. clamitans* prevalence and 0.37 for *S. flotator* (uneven
+  sampling around the average date), so for those two the slope and curvature are partly
+  entangled.
+- 2026-12-22 (later): quadratic form run (results: Downstream models). Weather slopes barely
+  move (<= 0.09 of the interval width; 3 labels change near the weak / none boundary), so the
+  weather result does not depend on the seasonal form. *R. sierrae* load: rise, then plateau
+  about 2 weeks after the average date. Figures: the main `11` figure shows the weather slopes
+  only (both forms); the day-of-year terms move to a seasonal-curve figure, since they are
+  controls here and `03` describes season. An absolute (overall infection) version was
+  considered and not pursued: it would need a distinct model (stage-level response), as the
+  contrast cancels anything shared by both stages.
 
 ## Open questions
 
@@ -1826,12 +1900,13 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   registries and `--reference-period 1991-01-01 2020-12-31` (CHIRTS-ERA5 streamed overnight on
   the UCSB VPN; CHIRPS from GEE). Code switched to CHIRTS-ERA5 only (commit 4505b16). Do not rerun
   `00b`, `00f2` or `08` before the pulls finish (pre-2017 temperatures would be missing).
-- [ ] `10`: rewritten 2026-12-21 (1991-2020 normals, anomalies only; regressions retired). Run
-  once the pulls are complete: check all cells usable, monthly mean anomalies ~0, 2017+ windows
-  match the model data. `04`'s anomaly comparison reads the new `10_anomaly_events.csv` and would
+- [x] `10`: rewritten 2026-12-21 (1991-2020 normals, anomalies only; regressions retired); run
+  2026-12-22, all 481 cells and 4167 events usable. `04`'s anomaly comparison reads the new `10_anomaly_events.csv` and would
   refit on a rerun (superseded by `11`; leave it as run on 2026-12-16 unless needed).
-- [ ] `11`: run once the anomalies are in (2 brms fits; check conv_check, residual sd by species,
-  prior sensitivity); manuscript methods, results and the weather figure (replaces
+- [ ] `11`: both forms run 2026-12-22 and reviewed (Downstream models). Re-render once for the
+  revised figures (weather slopes only; new seasonal-curve figure; fits load from file). Stale 2026-12-16 outputs of the old `10`
+  (`10_anomaly_slopes.csv`, `10_anomaly_prechecks.csv`, figures `10_anomaly_slopes.png`,
+  `10_anomaly_scatter.png`, `10_anomaly_intercept_slopes.png`) to remove or archive. Manuscript methods, results and the weather figure (replaces
   `fig-weather-anomaly`).
 - [ ] Before publication: rerun everything that reads the weather data together with the
   reproducible-data refit above: `00b`, `00f2`, `08`, `09`, `10`, `11`, `04`, and the stage 1,
