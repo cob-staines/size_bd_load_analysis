@@ -926,8 +926,8 @@ p_median_effect_scatter = ggplot(effect_wide, aes(x = contrast_median_prevalence
   geom_text_repel(aes(label = species), color = "#888", fontface = "italic", size = 3) +
   scale_color_manual(values = rope_group_colors, drop = TRUE, name = "Practical relevance") +
   scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 21),
-                     labels = c(`FALSE` = "within-site comparison", `TRUE` = "between-population only (tier D)"),
-                     name = "Contrast") +
+                     labels = c(`FALSE` = "sufficient (tiers A–C)", `TRUE` = "limited (tier D)"),
+                     name = "Co-sampled populations") +
   scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.35), guide = "none") +
   theme_minimal() +
   labs(title = "Median Subadult Effect (Subadult - Adult), contrast models",

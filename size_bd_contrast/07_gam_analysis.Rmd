@@ -113,6 +113,79 @@ svl_agg_all = full_join(prev_curves, load_curves,
   select(taxon_capture, is_metamorph, svl_mm, svl_mm_cutoff, everything())
 ```
 
+# Curves relative to a typical adult
+
+```{r}
+# the same curves as differences from one reference size, for the manuscript's main figure (the
+# absolute curves above go to its supplement). levels are not comparable between species, changes
+# with size are, and on these scales they read like the stage 1 contrasts:
+#   prevalence: log odds ratio of detection vs the reference
+#   mu:         log fold difference in load among positives vs the reference
+# reference: the species' median adult svl. it is well sampled, and gives the subadult / adult
+# direction of stage 1 (> 0 = more infected than a typical adult). the svl cutoff is not used:
+# curves are often steep there, so the whole curve would move with small changes in it.
+# the difference is taken within each posterior draw, so the intervals are those of the change
+# itself: 0 wide at the reference, wider away from it. they are not intervals of the level.
+
+svl_reference = gam_data %>%
+  filter(life_stage_simple == "adult", taxon_capture %in% gam_species) %>%
+  group_by(taxon_capture) %>%
+  summarise(svl_ref_mm = median(svl_mm), .groups = "drop")
+
+# median and 50 / 95% intervals per column of a draws x sizes matrix, named as the absolute curves
+summarise_columns = function(m, value) {
+  q = apply(m, 2, quantile, probs = c(0.5, 0.25, 0.75, 0.025, 0.975), names = FALSE)
+  out = as_tibble(t(q), .name_repair = "minimal")
+  names(out) = paste0(value, c("", "_0.5_lower", "_0.5_upper", "_0.95_lower", "_0.95_upper"))
+  out
+}
+
+svl_curve_relative = function(sp) {
+  fit = gam_fits[[sp]]
+  sp_data = filter(gam_data, taxon_capture == sp)
+  is_met = sp_data$life_stage_simple == "metamorph"
+  ref = svl_reference$svl_ref_mm[svl_reference$taxon_capture == sp]
+  range_post = range(sp_data$svl_mm[!is_met])
+
+  # row 1: the reference; row 2: metamorphs (svl is a placeholder, the smooth is off); then the
+  # same 200 sizes as the absolute curves. species without metamorphs: row 2 is set to NA below
+  newdata = tibble(svl_mm = c(ref, mean(sp_data$svl_mm), seq(range_post[1], range_post[2], length.out = 200)),
+                   is_not_metamorph = c(1, 0, rep(1, 200)))
+  # linear predictors at an average population, population-year and event. hu is the logit of
+  # NON-detection, so its sign is reversed
+  eta = list(prevalence = -posterior_linpred(fit, newdata = newdata, dpar = "hu", re_formula = NA),
+             mu = posterior_linpred(fit, newdata = newdata, dpar = "mu", re_formula = NA))
+
+  has_met = c(prevalence = any(is_met), mu = any(is_met & sp_data$bd_load_co100_density > 0))
+  curves = imap(eta, function(m, value) {
+    relative = m - m[, 1]                       # each draw minus its own reference
+    out = summarise_columns(relative[, -1], value)
+    if (!has_met[[value]]) out[1, ] = NA        # no metamorphs (load: no positive metamorphs)
+    out
+  })
+
+  bind_cols(tibble(taxon_capture = sp, is_metamorph = c(1, rep(0, 200)), svl_mm = newdata$svl_mm[-1],
+                   svl_ref_mm = ref),
+            curves$prevalence, curves$mu) %>%
+    # the reference level itself (posterior medians), to print in the panels
+    mutate(ref_prevalence = median(plogis(eta$prevalence[, 1])), ref_mu = median(eta$mu[, 1]))
+}
+
+svl_agg_relative = map(gam_species, svl_curve_relative) %>%
+  list_rbind() %>%
+  left_join(select(gam_species_table, taxon_capture, svl_mm_cutoff = svl_cutoff_mm), by = "taxon_capture")
+
+# references, and the change at the smallest sampled size (odds ratio / fold difference vs a
+# typical adult)
+svl_agg_relative %>%
+  filter(is_metamorph == 0) %>%
+  group_by(taxon_capture) %>%
+  slice_min(svl_mm, n = 1) %>%
+  ungroup() %>%
+  transmute(taxon_capture, svl_ref_mm, ref_prevalence = round(ref_prevalence, 2), ref_mu = round(ref_mu, 1),
+            smallest_svl = svl_mm, odds_ratio = signif(exp(prevalence), 2), fold = signif(exp(mu), 2))
+```
+
 # Figures
 
 ```{r}
@@ -194,6 +267,8 @@ repo_dir = gsub("size_bd_load_analysis", "", here())
 manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
 
 write_parquet(svl_agg_all, paste0(manuscript_data_dir, "contrast_07_a_gam_svl.parquet"))
+# relative to the median adult svl (natural-log odds ratio / fold difference): the main figure
+write_parquet(svl_agg_relative, paste0(manuscript_data_dir, "contrast_07_c_gam_svl_relative.parquet"))
 
 # sample-level data the models were fit to (seasonal size-structure / cohort plots)
 stopifnot(nrow(gam_data) == sum(map_int(gam_fits, ~ nrow(.x$data))))

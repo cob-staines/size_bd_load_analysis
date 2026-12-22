@@ -19,6 +19,12 @@ In short:
 - **predictors**: log habitat breadth and aquatic index (standardized), extended larval period
   (age at metamorphosis > 12 months, overwintering larvae; 8 of 31 species), and a phylogenetic
   random effect.
+- **two structures** (2026-12-21): *unrestricted* (reported): non-phylogenetic species effects
+  correlated between prevalence and load, so the two contrasts can covary through phylogeny or
+  independently of it. *restricted*: independent non-phylogenetic variation, so only the phylogeny
+  can explain that covariance. Every fit below is unrestricted; the restricted versions (the
+  original fits, loaded from file) are kept for the model 1 / 2 comparison, for loo, and to check
+  whether any slope depends on the choice ("Do the slopes depend on the restriction?").
 - **fits**:
   - *main*: stage 1 mean contrasts, all species (31 prevalence, 30 load)
   - *same-condition* (sensitivity): species contrasts from co-sampled events only (`04`; 22 /
@@ -29,7 +35,9 @@ In short:
     (D < R < M < E) with a monotonic effect; only its total effect is readable (D and R hold 1
     and 2 species)
   - signal and correlation: phylogeny only (H2 without traits), phylogenetic + non-phylogenetic
-    species effects (total prevalence - load correlation), main without phylogeny (loo)
+    species effects (total prevalence - load correlation; compared with main parameter by
+    parameter, 2026-12-19), the same without traits (1b: does H2 without traits hold?), main
+    without phylogeny (loo)
   - robustness: main on the same-condition species, leave one extended species out (8), without
     the time-segregated species
   - *trait screen* (S1-S8, exploratory): one trait + phylogeny each; *alternatives* (B1-B3):
@@ -185,7 +193,8 @@ make_wide = function(responses, se_col) {
     mutate(has_prevalence = !is.na(prevalence), has_load = !is.na(load),
            across(c(prevalence, load), ~ coalesce(.x, 0)),
            across(c(prevalence_se, load_se), ~ coalesce(.x, 1))) %>%
-    left_join(traits, by = "taxon_capture")
+    left_join(traits, by = "taxon_capture") %>%
+    mutate(taxon_id = taxon_capture)   # second grouping column, for the non-phylogenetic effect
 }
 
 data_main = make_wide(responses_main, "contrast_se")
@@ -208,16 +217,30 @@ data_sc %>% summarise(n_species = n(), n_prevalence = sum(has_prevalence), n_loa
 #                              shared "p" estimates the correlation between the prevalence and
 #                              load effects
 # rescor = FALSE: no residual correlation (not identifiable with known se)
+# this is the restricted structure: sigma is independent between the parts
 predictive_bf = function(part, rhs) {
   bf(as.formula(paste0(part, " | se(", part, "_se, sigma = TRUE) + subset(has_", part, ") ~ ",
                        rhs, " + (1 | p | gr(taxon_capture, cov = A))")))
 }
 
+# unrestricted structure (reported): phylogenetic (p) and non-phylogenetic (q) species effects,
+# each correlated across the parts; se() without sigma, as the q effect takes its role. with the q
+# correlation fixed at 0 this is the restricted model
+predictive_bf_total = function(part, rhs) {
+  bf(as.formula(paste0(part, " | se(", part, "_se) + subset(has_", part, ") ~ ", rhs,
+                       " + (1 | p | gr(taxon_capture, cov = A)) + (1 | q | taxon_id)")))
+}
+
+# both parts in one model, from the right-hand side they share
+make_mvbf = function(rhs) {
+  mvbf(predictive_bf("prevalence", rhs), predictive_bf("load", rhs), rescor = FALSE)
+}
+make_mvbf_total = function(rhs) {
+  mvbf(predictive_bf_total("prevalence", rhs), predictive_bf_total("load", rhs), rescor = FALSE)
+}
+
 rhs_main = "1 + log_hb_z + aquatic_z + extended_larval"
 rhs_ord = "1 + log_hb_z + aquatic_z + mo(age_met_ord)"
-
-formula_main = mvbf(predictive_bf("prevalence", rhs_main), predictive_bf("load", rhs_main), rescor = FALSE)
-formula_ord = mvbf(predictive_bf("prevalence", rhs_ord), predictive_bf("load", rhs_ord), rescor = FALSE)
 
 # priors, on the contrast scale (prevalence: logit; load: log load among positives):
 #   intercepts normal(0, 2) / normal(0, 3), as the stage 1 mean contrasts
@@ -235,19 +258,55 @@ predictive_priors = c(
   set_prior("exponential(1)", class = "sigma", resp = "prevalence"),
   set_prior("exponential(1)", class = "sigma", resp = "load"),
   set_prior("lkj(2)", class = "cor"))
+# unrestricted: no sigma; the sd and cor priors apply to the q effect too
+priors_total = predictive_priors[predictive_priors$class != "sigma", ]
 
-fit_predictive = function(formula, data, name) {
+# iterations. models 1, 1b, 2, 3 and every unrestricted fit use 2000 warmup + 4000 sampling, as
+# stage 1 (2026-12-21; the bulk ess of H2 in 1b was ~370-400 at 2000 + 2000). the other restricted
+# fits stay at their original 2000 + 2000. on_change ignores the number of iterations, so the
+# length is part of the file names (otherwise shorter saved fits would be reused): change
+# main_suffix with main_iter
+main_warmup = 2000
+main_iter = 6000        # total, warmup included
+main_suffix = "_s4000"  # 4000 sampling iterations per chain
+
+fit_predictive = function(formula, data, name, iter = 4000, warmup = 2000) {
   brm(formula, data = data, data2 = list(A = A[data$taxon_capture, data$taxon_capture]),
       family = gaussian(), prior = predictive_priors,
       control = list(adapt_delta = 0.99, max_treedepth = 12),
-      chains = 4, iter = 4000, warmup = 2000, seed = 128, cores = 4, backend = "cmdstanr",
+      chains = 4, iter = iter, warmup = warmup, seed = 128, cores = 4, backend = "cmdstanr",
       file = file.path(models_dir, name), file_refit = "on_change")
 }
 
+fit_predictive_total = function(formula, data, name) {
+  brm(formula, data = data, data2 = list(A = A[data$taxon_capture, data$taxon_capture]),
+      family = gaussian(), prior = priors_total,
+      control = list(adapt_delta = 0.99, max_treedepth = 12),
+      chains = 4, iter = main_iter, warmup = main_warmup, seed = 128, cores = 4, backend = "cmdstanr",
+      file = file.path(models_dir, paste0(name, main_suffix)), file_refit = "on_change")
+}
+
+# one specification in both structures. `restricted` loads the original fit from file
+fit_both = function(rhs, data, name) {
+  list(unrestricted = fit_predictive_total(make_mvbf_total(rhs), data, paste0(name, "_correlated")),
+       restricted = fit_predictive(make_mvbf(rhs), data, name))
+}
+
+fits_same_condition = fit_both(rhs_main, data_sc, "predictive_same_condition_binomial")
+fits_ordinal = fit_both(rhs_ord, data_main, "predictive_ordinal")
+
+# main = model 3 (unrestricted, with traits)
 predictive_fits = list(
-  main           = fit_predictive(formula_main,  data_main, "predictive_main"),
-  same_condition = fit_predictive(formula_main,  data_sc,   "predictive_same_condition_binomial"),
-  ordinal        = fit_predictive(formula_ord,   data_main, "predictive_ordinal"))
+  main           = fit_predictive_total(make_mvbf_total(rhs_main), data_main, "predictive_total_cor"),
+  same_condition = fits_same_condition$unrestricted,
+  ordinal        = fits_ordinal$unrestricted)
+
+# main = model 2 (restricted, with traits)
+restricted_fits = list(
+  main           = fit_predictive(make_mvbf(rhs_main), data_main, paste0("predictive_main", main_suffix),
+                                  iter = main_iter, warmup = main_warmup),
+  same_condition = fits_same_condition$restricted,
+  ordinal        = fits_ordinal$restricted)
 
 # sampler checks (thresholds in conv_check)
 map_dfr(predictive_fits, conv_check, .id = "fit")
@@ -259,9 +318,10 @@ map_dfr(predictive_fits, conv_check, .id = "fit")
 #| fig-height: 5
 #| fig-width: 10
 
-# posterior predictive check per part (main fit): the spread of species contrasts the model
-# expects vs the observed means
-map(c("prevalence", "load"), ~ pp_check(predictive_fits$main, resp = .x, ndraws = 100) +
+# posterior predictive check per part: the spread of species contrasts the model expects vs the
+# observed means. on the restricted fit: in the unrestricted one each species has its own q
+# effect, which follows its contrast closely, so the check would pass almost by construction
+map(c("prevalence", "load"), ~ pp_check(restricted_fits$main, resp = .x, ndraws = 100) +
       ggtitle(.x))
 
 # prior sensitivity (power-scaling; small model, so the full check is cheap): "prior" > 0.05 on
@@ -271,7 +331,7 @@ map(c("prevalence", "load"), ~ pp_check(predictive_fits$main, resp = .x, ndraws 
 # 02_contrast_modeling.qmd: the parameters, the log prior terms (lprior*), and the log-likelihood
 # summed over species and both responses. power-scaling only needs that per-draw sum
 fit_ps = predictive_fits$main
-ps_vars = grep("^(b|sd|sigma)_", variables(fit_ps), value = TRUE)
+ps_vars = grep("^(b|sd|cor)_", variables(fit_ps), value = TRUE)
 ps_draws = as_draws_df(fit_ps, variable = c(ps_vars, grep("^lprior", variables(fit_ps), value = TRUE)))
 ps_draws$log_lik = rowSums(log_lik(fit_ps, resp = "prevalence")) +
   rowSums(log_lik(fit_ps, resp = "load"))
@@ -319,11 +379,11 @@ the main and same-condition fits was superseded by them and removed).
 #| fig-width: 11
 
 # with 31 species the phylogenetic sd and sigma are only partly separable, so the residual H2
-# and the phylogenetic prevalence - load correlation of the main fit are not informed. four better-defined
+# and the phylogenetic prevalence - load correlation of the restricted main fit (model 2) are not informed. four better-defined
 # questions and checks (added 2026-11-27):
 #   (1) raw phylogenetic signal: an intercept-only model (no traits). Q4 asks whether the contrast
 #       is phylogenetically structured; the traits are clustered (6 of 8 extended species are
-#       rana), so the main fit's H2 is what is left after them
+#       rana), so H2 with traits is what is left after them
 #   (2) prior vs posterior: how much the data reshape H2 and the correlation
 #   (3) total cross-species correlation: phylogenetic + non-phylogenetic species effects, both
 #       correlated across the parts (the non-phylogenetic effect replaces sigma)
@@ -353,14 +413,14 @@ summarise_metric = function(draws) {
 }
 
 # (1) intercept-only phylogenetic model
-formula_phylo_only = mvbf(predictive_bf("prevalence", "1"), predictive_bf("load", "1"), rescor = FALSE)
+formula_phylo_only = make_mvbf("1")
 priors_no_b = predictive_priors[predictive_priors$class != "b", ]
 fit_phylo_only = brm(formula_phylo_only, data = data_main,
                      data2 = list(A = A[data_main$taxon_capture, data_main$taxon_capture]),
                      family = gaussian(), prior = priors_no_b,
                      control = list(adapt_delta = 0.99, max_treedepth = 12),
-                     chains = 4, iter = 4000, warmup = 2000, seed = 128, cores = 4, backend = "cmdstanr",
-                     file = file.path(models_dir, "predictive_phylo_only"), file_refit = "on_change")
+                     chains = 4, iter = main_iter, warmup = main_warmup, seed = 128, cores = 4, backend = "cmdstanr",
+                     file = file.path(models_dir, paste0("predictive_phylo_only", main_suffix)), file_refit = "on_change")
 conv_check(fit_phylo_only)
 
 # (2) the priors these imply: the sds are exponential(1) each, so H2 = a^2 / (a^2 + b^2) with
@@ -379,7 +439,7 @@ prior_signal = bind_rows(
 
 signal_compare = bind_rows(prior_signal,
                            signal_draws_of(fit_phylo_only, "phylo_only (no traits)"),
-                           signal_draws_of(predictive_fits$main, "main (traits)"))
+                           signal_draws_of(restricted_fits$main, "main (traits)"))
 
 (signal_compare_summary = summarise_metric(signal_compare))
 
@@ -392,23 +452,9 @@ signal_compare %>%
        subtitle = "posterior vs prior: a posterior that matches its prior = not informed") +
   theme_classic()
 
-# (3) total cross-species correlation: phylogenetic (p) and non-phylogenetic (q) species
-# effects, each correlated across the parts; se() without sigma (the q effect takes its role).
+# (3) total cross-species correlation, from the unrestricted model (model 3; "Model" chunk).
 # total correlation per draw = (cov_p + cov_q) / sqrt(total var prevalence x total var load)
-predictive_bf_total = function(part, rhs) {
-  bf(as.formula(paste0(part, " | se(", part, "_se) + subset(has_", part, ") ~ ", rhs,
-                       " + (1 | p | gr(taxon_capture, cov = A)) + (1 | q | taxon_id)")))
-}
-data_total = data_main %>% mutate(taxon_id = taxon_capture)   # second grouping column for q
-formula_total = mvbf(predictive_bf_total("prevalence", rhs_main), predictive_bf_total("load", rhs_main),
-                     rescor = FALSE)
-priors_total = predictive_priors[predictive_priors$class != "sigma", ]
-fit_total = brm(formula_total, data = data_total,
-                data2 = list(A = A[data_total$taxon_capture, data_total$taxon_capture]),
-                family = gaussian(), prior = priors_total,
-                control = list(adapt_delta = 0.99, max_treedepth = 12),
-                chains = 4, iter = 4000, warmup = 2000, seed = 128, cores = 4, backend = "cmdstanr",
-                file = file.path(models_dir, "predictive_total_cor"), file_refit = "on_change")
+fit_total = predictive_fits$main
 conv_check(fit_total)
 
 total_cor_draws = as_draws_df(fit_total) %>%
@@ -436,7 +482,9 @@ if (file.exists(error_cor_file)) {
 }
 
 # (4) predictive value of the phylogeny: the main model without the phylogenetic effect,
-# compared by loo per part (one response at a time, as brms requires with subset())
+# compared by loo per part (one response at a time, as brms requires with subset()). restricted
+# structure, here and in every loo below: with a q effect per species, leaving a species out
+# changes its own effect too much for the psis approximation
 predictive_bf_no_phylo = function(part, rhs) {
   bf(as.formula(paste0(part, " | se(", part, "_se, sigma = TRUE) + subset(has_", part, ") ~ ", rhs)))
 }
@@ -452,7 +500,7 @@ conv_check(fit_no_phylo)
 # elpd difference per part: negative for no_phylo = the phylogeny improves prediction of a
 # held-out species' contrast; |difference| < ~2 se = no clear difference
 (loo_phylo = map_dfr(c("prevalence", "load"), function(part) {
-  comp = loo_compare(list(with_phylo = loo(predictive_fits$main, resp = part),
+  comp = loo_compare(list(with_phylo = loo(restricted_fits$main, resp = part),
                           no_phylo = loo(fit_no_phylo, resp = part)))
   # loo >= 2.10 returns a data frame with a model column; older versions a matrix with row names
   comp = as.data.frame(comp)
@@ -460,6 +508,155 @@ conv_check(fit_no_phylo)
   as_tibble(comp) %>%
     transmute(part = part, model, elpd_diff = round(elpd_diff, 2), se_diff = round(se_diff, 2))
 }))
+
+```
+
+## Does it matter which model the parameters are reported from?
+Model 2 (`restricted_fits$main`) lets the prevalence and load contrasts covary across species only through the
+phylogeny. Model 3 (`fit_total`) adds a correlation between the non-phylogenetic species effects,
+so model 2 is model 3 with that correlation fixed at 0. Both estimate the slopes, H2 and the
+phylogenetic correlation; this compares them (added 2026-12-19; saved fits, no new model).
+
+- *shift_sd*: model 3 median - model 2 median, in model 2 posterior sds. Flagged at >= 0.2, the
+  cutoff used for prior sensitivity in `03` (set before looking at the results).
+- *width_ratio*: model 3 / model 2 width of the 95% interval. > 1 = less certain in model 3.
+- *cor_total* under model 2 is what that model implies when the non-phylogenetic correlation is 0:
+  all covariance is phylogenetic, but the non-phylogenetic variance still counts in the total.
+- *cor_nonphylo* exists in model 3 only. Read it against its lkj(2) prior, 95% -0.81 to 0.82.
+
+```{r}
+#| label: model-2-vs-3
+#| fig-height: 6
+#| fig-width: 9
+
+# the same quantities from either model, per draw. the non-phylogenetic sd is sigma in model 2
+# and the sd of the taxon_id effect in model 3 (same exponential(1) prior, same role)
+compare_draws_of = function(fit, name, correlated) {
+  dr = as_draws_df(fit) %>% as_tibble()
+  sd_a_prev = dr$sd_taxon_capture__prevalence_Intercept
+  sd_a_load = dr$sd_taxon_capture__load_Intercept
+  r_a = dr$cor_taxon_capture__prevalence_Intercept__load_Intercept
+  sd_q_prev = if (correlated) dr$sd_taxon_id__prevalence_Intercept else dr$sigma_prevalence
+  sd_q_load = if (correlated) dr$sd_taxon_id__load_Intercept else dr$sigma_load
+  r_q = if (correlated) dr$cor_taxon_id__prevalence_Intercept__load_Intercept else rep(0, nrow(dr))
+
+  out = dr %>%
+    select(matches("^b_(prevalence|load)_"), -contains("Intercept")) %>%
+    mutate(.draw = dr$.draw,
+           h2_prevalence = sd_a_prev^2 / (sd_a_prev^2 + sd_q_prev^2),
+           h2_load = sd_a_load^2 / (sd_a_load^2 + sd_q_load^2),
+           cor_phylo = r_a,
+           cor_total = (r_a * sd_a_prev * sd_a_load + r_q * sd_q_prev * sd_q_load) /
+             sqrt((sd_a_prev^2 + sd_q_prev^2) * (sd_a_load^2 + sd_q_load^2)))
+  if (correlated) out$cor_nonphylo = r_q
+  out %>%
+    pivot_longer(-.draw, names_to = "metric", values_to = "value") %>%
+    mutate(fit = name)
+}
+
+compare_draws = bind_rows(compare_draws_of(restricted_fits$main, "model_2", correlated = FALSE),
+                          compare_draws_of(fit_total, "model_3", correlated = TRUE))
+
+# one row per quantity: ref = the simpler model, alt = the one with correlated species effects
+compare_table = function(draws, ref, alt) {
+  draws %>%
+    mutate(fit = if_else(fit == ref, "ref", "alt")) %>%
+    group_by(metric, fit) %>%
+    summarise(median = median(value), sd = sd(value),
+              lower_50 = quantile(value, 0.25), upper_50 = quantile(value, 0.75),
+              lower_95 = quantile(value, 0.025), upper_95 = quantile(value, 0.975),
+              pd = max(mean(value > 0), mean(value < 0)), .groups = "drop") %>%
+    pivot_wider(names_from = fit, values_from = c(median, sd, lower_50, upper_50, lower_95, upper_95, pd)) %>%
+    mutate(shift_sd = (median_alt - median_ref) / sd_ref,
+           width_ratio = (upper_95_alt - lower_95_alt) / (upper_95_ref - lower_95_ref),
+           shifted = abs(shift_sd) >= 0.2) %>%
+    select(metric, ends_with("_ref"), ends_with("_alt"), shift_sd, width_ratio, shifted) %>%
+    rename_with(~ sub("_ref$", paste0("_", ref), .x)) %>%
+    rename_with(~ sub("_alt$", paste0("_", alt), .x)) %>%
+    mutate(across(where(is.double), ~ round(.x, 3)))
+}
+
+(compare_models = compare_table(compare_draws, "model_2", "model_3"))
+
+(p_compare_models = compare_draws %>%
+  mutate(type = if_else(str_starts(metric, "b_"), "trait slopes", "signal and correlations"),
+         fit = recode(fit, model_2 = "model 2 (restricted)", model_3 = "model 3 (unrestricted, main)")) %>%
+  ggplot(aes(x = value, y = metric, color = fit)) +
+  geom_vline(xintercept = 0, color = "grey70") +
+  stat_pointinterval(.width = c(0.5, 0.95), position = position_dodge(width = 0.5)) +
+  facet_wrap(~ type, scales = "free", ncol = 1) +
+  labs(x = "median, 50 / 95% intervals", y = NULL, color = NULL) +
+  theme_classic() +
+  theme(legend.position = "bottom"))
+
+```
+
+## Does the signal without traits depend on the same assumption?
+H2 without traits (model 1, `fit_phylo_only`) is the evidence that the contrast is phylogenetically
+structured (Q4). Model 1 has the same restriction as model 2: phylogeny is its only route for
+prevalence - load covariance, which can pull variance into the phylogenetic effect. Model 1b adds
+the correlated non-phylogenetic species effects, still without traits (added 2026-12-19, after the
+model 2 vs 3 comparison showed H2 with traits depends on it).
+
+Reading rule, fixed before fitting. The H2 prior has its median near 0.5, so for each part in 1b:
+
+- *holds*: the 95% interval lies above 0.5
+- *weaker*: only the 50% interval does
+- *not informed*: otherwise. The signal in model 1 then rests on its assumption
+
+```{r}
+#| label: model-1-vs-1b
+#| fig-height: 4
+#| fig-width: 9
+
+# as fit_total, with an intercept only (no slopes, so no slope priors)
+priors_phylo_total = priors_total[priors_total$class != "b", ]
+fit_phylo_total = brm(make_mvbf_total("1"), data = data_main,
+                      data2 = list(A = A[data_main$taxon_capture, data_main$taxon_capture]),
+                      family = gaussian(), prior = priors_phylo_total,
+                      control = list(adapt_delta = 0.99, max_treedepth = 12),
+                      chains = 4, iter = main_iter, warmup = main_warmup, seed = 128, cores = 4, backend = "cmdstanr",
+                      file = file.path(models_dir, paste0("predictive_phylo_only_total_cor", main_suffix)),
+                      file_refit = "on_change")
+conv_check(fit_phylo_total)
+
+compare_draws_no_traits = bind_rows(
+  compare_draws_of(fit_phylo_only, "model_1", correlated = FALSE),
+  compare_draws_of(fit_phylo_total, "model_1b", correlated = TRUE))
+
+# sampling of the derived quantities themselves (conv_check covers the model parameters), all four
+# main models. want ess > 400 (100 per chain) and rhat <= 1.01. draws are in chain order: 4 chains
+(derived_check = bind_rows(compare_draws_no_traits, compare_draws) %>%
+  arrange(fit, metric, .draw) %>%
+  group_by(fit, metric) %>%
+  summarise(rhat = rhat(matrix(value, ncol = 4)), ess_bulk = ess_bulk(matrix(value, ncol = 4)),
+            ess_tail = ess_tail(matrix(value, ncol = 4)), .groups = "drop") %>%
+  mutate(rhat = round(rhat, 3), across(starts_with("ess"), round),
+         ok = rhat <= 1.01 & ess_bulk > 400 & ess_tail > 400))
+
+(compare_models_no_traits = compare_table(compare_draws_no_traits, "model_1", "model_1b") %>%
+  mutate(signal = case_when(!str_starts(metric, "h2_") ~ NA_character_,
+                            lower_95_model_1b > 0.5 ~ "holds",
+                            lower_50_model_1b > 0.5 ~ "weaker",
+                            .default = "not informed")))
+
+# signal and correlations of the models with correlated species effects (1b, 3), summarised as the
+# others, for the manuscript (its main pair, decided 2026-12-21)
+(signal_correlated_summary = bind_rows(
+  compare_draws_no_traits %>% filter(fit == "model_1b") %>% mutate(fit = "phylo_only_correlated (no traits)"),
+  compare_draws %>% filter(fit == "model_3", !str_starts(metric, "b_")) %>%
+    mutate(fit = "main_correlated (traits)")) %>%
+  summarise_metric())
+
+(p_compare_models_no_traits = compare_draws_no_traits %>%
+  mutate(fit = recode(fit, model_1 = "model 1 (phylogeny only)",
+                      model_1b = "model 1b (+ correlated species effects)")) %>%
+  ggplot(aes(x = value, y = metric, color = fit)) +
+  geom_vline(xintercept = c(0, 0.5), color = "grey70", linetype = c("solid", "dashed")) +
+  stat_pointinterval(.width = c(0.5, 0.95), position = position_dodge(width = 0.5)) +
+  labs(x = "median, 50 / 95% intervals (dashed: H2 reading rule, 0.5)", y = NULL, color = NULL) +
+  theme_classic() +
+  theme(legend.position = "bottom"))
 
 ```
 
@@ -475,9 +672,9 @@ slopes. Three explanations, separated here (added 2026-11-26):
 3. **noisier, compressed response**: empirical event contrasts and the Haldane correction pull
    large prevalence contrasts toward 0. -> also visible in the species comparison.
 
-Result (2026-11-27): the species set was not the reason for prevalence (main on the
-same-condition species: extended larval period +1.40 vs +1.43) but was for load (+0.79 vs
-+1.34). For prevalence the estimator was most of it: the binomial model on co-sampled events
+Result (2026-12-21, unrestricted fits; as 2026-11-27): the species set was not the reason for
+prevalence (main on the same-condition species: extended larval period +1.40 vs +1.46) but was for
+load (+0.80 vs +1.35). For prevalence the estimator was most of it: the binomial model on co-sampled events
 (`04`) is close to stage 1 for most species (*R. sierrae* 0.81 vs 0.99), so the same-condition fit
 now uses it (the empirical-logit fit was removed 2026-12-15). *R. muscosa* stays a real exception
 (0.30 vs 1.29): its stage 1 prevalence contrast is mostly realized, carried by single-stage
@@ -520,7 +717,8 @@ data_matched = data_main %>%
 
 data_matched %>% summarise(n_species = n(), n_prevalence = sum(has_prevalence), n_load = sum(has_load))
 
-fit_matched = fit_predictive(formula_main, data_matched, "predictive_main_matched")
+fits_matched = fit_both(rhs_main, data_matched, "predictive_main_matched")
+fit_matched = fits_matched$unrestricted
 conv_check(fit_matched)
 
 # reading: main_matched close to main -> the species set is not the reason (estimand or noise);
@@ -589,12 +787,12 @@ species_compare %>%
 #| fig-height: 6
 #| fig-width: 10
 
-# pareto k per species and part (main fit; loo one response at a time, as brms requires with
+# pareto k per species and part (restricted main fit, as every loo; loo one response at a time, as brms requires with
 # subset()). k > 0.7: that species' contrast is poorly predicted from the others and influences
 # the fit strongly
 pareto_k = map_dfr(c("prevalence", "load"), function(part) {
   rows = data_main[[paste0("has_", part)]]
-  lo = loo(predictive_fits$main, resp = part)
+  lo = loo(restricted_fits$main, resp = part)
   tibble(taxon_capture = data_main$taxon_capture[rows], part = part,
          pareto_k = lo$diagnostics$pareto_k)
 }) %>%
@@ -606,11 +804,12 @@ pareto_k %>% arrange(desc(pareto_k)) %>% head(10)
 # that stays away from 0 whichever species is dropped does not rest on a single species
 extended_species = traits %>% filter(age_metamorphosis == "E") %>% pull(taxon_capture)
 
-loso_draws = map_dfr(extended_species, function(sp) {
-  fit = fit_predictive(formula_main, data_main %>% filter(taxon_capture != sp),
-                       paste0("predictive_main_drop_", sp))
-  get_slopes(fit, paste0("drop ", sp))
-}) %>%
+loso_fits = map(set_names(extended_species), function(sp) {
+  fit_both(rhs_main, data_main %>% filter(taxon_capture != sp), paste0("predictive_main_drop_", sp))
+})
+map_dfr(loso_fits, ~ conv_check(.x$unrestricted), .id = "dropped")
+
+loso_draws = imap_dfr(loso_fits, function(fits, sp) get_slopes(fits$unrestricted, paste0("drop ", sp))) %>%
   bind_rows(get_slopes(predictive_fits$main, "main (all)")) %>%
   filter(term == "extended_larval")
 
@@ -655,7 +854,8 @@ data_no_tseg %>%
   summarise(n_species = n(), n_prevalence = sum(has_prevalence), n_load = sum(has_load),
             n_extended = sum(extended_larval > 0))
 
-fit_no_tseg = fit_predictive(formula_main, data_no_tseg, "predictive_main_no_time_segregated")
+fits_no_tseg = fit_both(rhs_main, data_no_tseg, "predictive_main_no_time_segregated")
+fit_no_tseg = fits_no_tseg$unrestricted
 conv_check(fit_no_tseg)
 
 no_tseg_draws = bind_rows(get_slopes(predictive_fits$main, "main"),
@@ -681,9 +881,11 @@ Specified before fitting (README "Trait screen and alternative models", decision
 
 - *screen* (S1-S8, exploratory): one trait + phylogeny each, so each slope is a marginal
   association that includes the effects of every trait correlated with it (correlation matrix
-  in the Data chunk). Plus H2 per fit: how much of the clade structure each trait takes up.
+  in the Data chunk). Plus H2 and the total correlation left per fit. (Until 2026-12-21 H2 was read
+  as the clade structure each trait takes up; without traits it is not informed, model 1b, so a
+  change in H2 no longer supports that.)
 - *alternatives* (B1-B3): body size in place of habitat breadth, main + body size, main + bio1.
-- *loo*: per part, descriptive only (no fit is chosen by it); |elpd difference| < 2 se = not
+- *loo*: per part, on the restricted fits, descriptive only (no fit is chosen by it); |elpd difference| < 2 se = not
   distinguished. loo needs the same species in both fits, so the body-size fits (S4, B1, B2;
   without *R. luteiventris*) are compared with the phylogeny-only and main models refit on the
   same 30 species.
@@ -707,34 +909,34 @@ fit_phylo_only_on = function(data, name) {
       file = file.path(models_dir, name), file_refit = "on_change")
 }
 
-# reference fits on the 30 species with svl (for loo of S4, B1, B2)
+# reference fits on the 30 species with svl (main: B1, B2; phylogeny only: loo of S4)
 fit_phylo_only_svl = fit_phylo_only_on(data_svl, "predictive_phylo_only_svl_species")
-fit_main_svl = fit_predictive(formula_main, data_svl, "predictive_main_svl_species")
+fits_main_svl = fit_both(rhs_main, data_svl, "predictive_main_svl_species")
+fit_main_svl = fits_main_svl$unrestricted
 
 # S1-S8: one trait + phylogeny, both parts
 screen_terms = c(S1 = "extended_larval", S2 = "log_hb_z", S3 = "aquatic_z", S4 = "log_svl_z",
                  S5 = "bio1_z", S6 = "bio4_z", S7 = "log_bio12_z", S8 = "bio15_z")
-screen_fits = imap(screen_terms, function(term, id) {
+screen_both = imap(screen_terms, function(term, id) {
   data = if (term == "log_svl_z") data_svl else data_main
-  formula = mvbf(predictive_bf("prevalence", paste("1 +", term)),
-                 predictive_bf("load", paste("1 +", term)), rescor = FALSE)
-  fit_predictive(formula, data, paste0("predictive_screen_", id, "_", term))
+  fit_both(paste("1 +", term), data, paste0("predictive_screen_", id, "_", term))
 })
+screen_fits = map(screen_both, "unrestricted")
+screen_fits_restricted = map(screen_both, "restricted")
 
 # B1-B3: alternatives to the main model
 rhs_b1 = "1 + log_svl_z + aquatic_z + extended_larval"
 rhs_b2 = paste(rhs_main, "+ log_svl_z")
 rhs_b3 = paste(rhs_main, "+ bio1_z")
-make_mvbf = function(rhs) {
-  mvbf(predictive_bf("prevalence", rhs), predictive_bf("load", rhs), rescor = FALSE)
-}
-alt_fits = list(
-  B1 = fit_predictive(make_mvbf(rhs_b1), data_svl, "predictive_alt_B1_svl_for_hb"),
-  B2 = fit_predictive(make_mvbf(rhs_b2), data_svl, "predictive_alt_B2_plus_svl"),
-  B3 = fit_predictive(make_mvbf(rhs_b3), data_main, "predictive_alt_B3_plus_bio1"))
+alt_both = list(
+  B1 = fit_both(rhs_b1, data_svl, "predictive_alt_B1_svl_for_hb"),
+  B2 = fit_both(rhs_b2, data_svl, "predictive_alt_B2_plus_svl"),
+  B3 = fit_both(rhs_b3, data_main, "predictive_alt_B3_plus_bio1"))
+alt_fits = map(alt_both, "unrestricted")
+alt_fits_restricted = map(alt_both, "restricted")
 
 # sampler checks
-map_dfr(c(list(phylo_only_svl = fit_phylo_only_svl, main_svl = fit_main_svl), screen_fits, alt_fits),
+map_dfr(c(list(main_svl = fit_main_svl), screen_fits, alt_fits),
         conv_check, .id = "fit")
 
 ```
@@ -766,11 +968,13 @@ screen_draws %>%
        subtitle = "single-trait screen: each trait + phylogeny; marginal slopes, not separable for correlated traits") +
   theme_classic()
 
-# H2 per screen fit, next to the phylogeny-only fit: a trait that takes up the clade structure
-# lowers H2 toward its prior
-screen_signal = bind_rows(signal_draws_of(fit_phylo_only, "phylo_only (no traits)"),
-                          imap_dfr(screen_fits, function(fit, id) signal_draws_of(fit, paste0("screen_", id)))) %>%
-  filter(metric != "cor_phylo") %>%
+# H2 and the total correlation left with each trait in, next to the model without traits (1b).
+# H2 is not informed in 1b, so read its changes as uninformed too
+screen_signal = bind_rows(compare_draws_of(fit_phylo_total, "no traits (1b)", correlated = TRUE),
+                          imap_dfr(screen_fits, function(fit, id) {
+                            compare_draws_of(fit, paste0("screen_", id), correlated = TRUE)
+                          })) %>%
+  filter(metric %in% c("h2_prevalence", "h2_load", "cor_total")) %>%
   summarise_metric()
 screen_signal
 
@@ -807,6 +1011,7 @@ bind_rows(get_slopes(predictive_fits$main, "main"), get_slopes(fit_main_svl, "ma
 
 ## LOO (descriptive)
 ```{r}
+# restricted fits (see "Better-informed versions", (4)).
 # elpd of each fit against its reference, per part (one response at a time, as brms requires
 # with subset()): positive elpd_diff = the fit predicts held-out species' contrasts better than
 # the reference. |elpd_diff| < 2 se_diff = not distinguished. n_k_high: species with pareto k > 0.7
@@ -821,7 +1026,7 @@ loo_vs = function(fit, ref, name, ref_name) {
   })
 }
 
-(screen_loo = imap_dfr(screen_fits, function(fit, id) {
+(screen_loo = imap_dfr(screen_fits_restricted, function(fit, id) {
   if (screen_terms[[id]] == "log_svl_z") {
     loo_vs(fit, fit_phylo_only_svl, paste0("screen_", id), "phylo_only_svl_species")
   } else {
@@ -829,9 +1034,10 @@ loo_vs = function(fit, ref, name, ref_name) {
   }
 }))
 
-(alt_loo = bind_rows(loo_vs(alt_fits$B1, fit_main_svl, "alt_B1_svl_for_hb", "main_svl_species"),
-                     loo_vs(alt_fits$B2, fit_main_svl, "alt_B2_plus_svl", "main_svl_species"),
-                     loo_vs(alt_fits$B3, predictive_fits$main, "alt_B3_plus_bio1", "main")))
+(alt_loo = bind_rows(
+  loo_vs(alt_fits_restricted$B1, fits_main_svl$restricted, "alt_B1_svl_for_hb", "main_svl_species"),
+  loo_vs(alt_fits_restricted$B2, fits_main_svl$restricted, "alt_B2_plus_svl", "main_svl_species"),
+  loo_vs(alt_fits_restricted$B3, restricted_fits$main, "alt_B3_plus_bio1", "main")))
 
 ```
 
@@ -853,8 +1059,8 @@ period (r = 0.21). The question: is there a western US signal beyond the main mo
 #| fig-height: 6
 #| fig-width: 11
 
-fit_posthoc_bio15 = fit_predictive(make_mvbf(paste(rhs_main, "+ bio15_z")), data_main,
-                                   "predictive_posthoc_P1_plus_bio15")
+fits_posthoc = fit_both(paste(rhs_main, "+ bio15_z"), data_main, "predictive_posthoc_P1_plus_bio15")
+fit_posthoc_bio15 = fits_posthoc$unrestricted
 conv_check(fit_posthoc_bio15)
 
 posthoc_draws = get_slopes(fit_posthoc_bio15, "posthoc_P1_plus_bio15")
@@ -874,13 +1080,84 @@ bind_rows(get_slopes(predictive_fits$main, "main"), posthoc_draws) %>%
        subtitle = "post hoc: main + bio15 (western US region marker), per sd") +
   theme_classic()
 
-# H2 with the region marker added: how much clade structure is left after traits + region
-(posthoc_signal = bind_rows(signal_draws_of(predictive_fits$main, "main (traits)"),
-                            signal_draws_of(fit_posthoc_bio15, "posthoc_P1_plus_bio15")) %>%
+# H2 and the total correlation left with the region marker added
+(posthoc_signal = bind_rows(compare_draws_of(predictive_fits$main, "main (traits)", correlated = TRUE),
+                            compare_draws_of(fit_posthoc_bio15, "posthoc_P1_plus_bio15", correlated = TRUE)) %>%
+    filter(!str_starts(metric, "b_")) %>%
     summarise_metric())
 
-# loo against main (descriptive)
-(posthoc_loo = loo_vs(fit_posthoc_bio15, predictive_fits$main, "posthoc_P1_plus_bio15", "main"))
+# loo against main (restricted fits, descriptive)
+(posthoc_loo = loo_vs(fits_posthoc$restricted, restricted_fits$main, "posthoc_P1_plus_bio15", "main"))
+
+```
+
+# Do the slopes depend on the restriction?
+Every fit in both structures (added 2026-12-21, before running the unrestricted versions). With one
+trait at a time more shared variation is left unexplained than in the main model, so the
+restriction could matter more there than in model 2 vs 3.
+
+- *shift_sd*: unrestricted - restricted median, in restricted posterior sds; *shifted* at >= 0.2,
+  as for model 2 vs 3
+- *support*: strong = 0 outside the 95% interval, weak = outside the 50% interval only, none =
+  inside it (as `f_draw_agg`). A changed label matters for the reading; a shift without one does not
+- the unrestricted slope is the one reported in either case
+
+```{r}
+#| label: restriction-check
+#| fig-height: 9
+#| fig-width: 11
+
+both_fits = c(list(main = list(unrestricted = predictive_fits$main, restricted = restricted_fits$main),
+                   same_condition = fits_same_condition, ordinal = fits_ordinal,
+                   main_matched = fits_matched, main_no_time_segregated = fits_no_tseg,
+                   main_svl_species = fits_main_svl),
+              set_names(loso_fits, paste0("drop_", names(loso_fits))),
+              set_names(screen_both, paste0("screen_", names(screen_both))),
+              set_names(alt_both, paste0("alt_", names(alt_both))),
+              list(posthoc_P1 = fits_posthoc))
+
+restriction_draws = imap_dfr(both_fits, function(fits, name) {
+  bind_rows(get_slopes(fits$unrestricted, name) %>% mutate(structure = "unrestricted"),
+            get_slopes(fits$restricted, name) %>% mutate(structure = "restricted"))
+})
+
+support_label = function(lower_50, upper_50, lower_95, upper_95) {
+  case_when(lower_95 > 0 | upper_95 < 0 ~ "strong", lower_50 > 0 | upper_50 < 0 ~ "weak", .default = "none")
+}
+
+restriction_summary = restriction_draws %>%
+  group_by(fit, part, term, structure) %>%
+  summarise(median = median(value), sd = sd(value),
+            lower_50 = quantile(value, 0.25), upper_50 = quantile(value, 0.75),
+            lower_95 = quantile(value, 0.025), upper_95 = quantile(value, 0.975),
+            pd = max(mean(value > 0), mean(value < 0)), .groups = "drop") %>%
+  mutate(support = support_label(lower_50, upper_50, lower_95, upper_95)) %>%
+  select(-lower_50, -upper_50) %>%
+  pivot_wider(names_from = structure, values_from = c(median, sd, lower_95, upper_95, pd, support)) %>%
+  mutate(shift_sd = (median_unrestricted - median_restricted) / sd_restricted,
+         shifted = abs(shift_sd) >= 0.2,
+         support_changed = support_unrestricted != support_restricted) %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(desc(support_changed), desc(abs(shift_sd)))
+
+# how many slopes move, and the ones whose support label changes
+restriction_summary %>% count(shifted, support_changed)
+restriction_summary %>%
+  filter(shifted | support_changed) %>%
+  select(fit, part, term, ends_with("_restricted"), ends_with("_unrestricted"), shift_sd, support_changed)
+
+ggplot(restriction_summary, aes(x = median_restricted, y = median_unrestricted, color = support_changed)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey50") +
+  geom_linerange(aes(ymin = lower_95_unrestricted, ymax = upper_95_unrestricted), alpha = 0.25) +
+  geom_linerange(aes(xmin = lower_95_restricted, xmax = upper_95_restricted), alpha = 0.25) +
+  geom_point(size = 1.8) +
+  geom_text_repel(data = ~ filter(.x, support_changed), aes(label = paste(fit, term)), size = 2.8,
+                  show.legend = FALSE) +
+  facet_wrap(~ factor(part, levels = c("prevalence", "load")), scales = "free") +
+  labs(x = "restricted slope (median, 95%)", y = "unrestricted slope (median, 95%)",
+       color = "support label changed", subtitle = "one point per slope and fit; dashed = 1:1") +
+  theme_classic() +
+  theme(legend.position = "bottom")
 
 ```
 
@@ -1028,9 +1305,13 @@ write_csv(loso_summary, file.path(intermediates_dir, "05_predictive_loso.csv"))
 write_csv(no_tseg_summary, file.path(intermediates_dir, "05_predictive_no_time_segregated.csv"))
 # signal and correlation: prior vs posterior (phylo-only and main), total correlation, loo with /
 # without phylogeny
-write_csv(bind_rows(signal_compare_summary, total_cor_summary),
+write_csv(bind_rows(signal_compare_summary, total_cor_summary, signal_correlated_summary),
           file.path(intermediates_dir, "05_predictive_signal_compare.csv"))
 write_csv(loo_phylo, file.path(intermediates_dir, "05_predictive_loo_phylo.csv"))
+# main vs correlated species effects (model 2 vs 3), parameter by parameter
+write_csv(compare_models, file.path(intermediates_dir, "05_predictive_model_2_vs_3.csv"))
+# the same without traits (model 1 vs 1b)
+write_csv(compare_models_no_traits, file.path(intermediates_dir, "05_predictive_model_1_vs_1b.csv"))
 # trait screen and alternatives: slopes, H2, loo (descriptive)
 write_csv(screen_summary, file.path(intermediates_dir, "05_predictive_screen_slopes.csv"))
 write_csv(screen_signal, file.path(intermediates_dir, "05_predictive_screen_signal.csv"))
@@ -1042,27 +1323,35 @@ write_csv(bind_rows(posthoc_summary %>% mutate(type = "slope"),
           file.path(intermediates_dir, "05_predictive_posthoc_bio15.csv"))
 write_csv(posthoc_loo, file.path(intermediates_dir, "05_predictive_posthoc_loo.csv"))
 
+# every slope in both structures
+write_csv(restriction_summary, file.path(intermediates_dir, "05_predictive_restriction_check.csv"))
+
 # manuscript inputs (replace unified_05_a / unified_05_b; enabled 2026-11-27):
-#   contrast_05_a_slope_draws    trait slope draws, every fit (main, ordinal, same-condition,
+#   contrast_05_a_slope_draws    trait slope draws, every fit (main, main_correlated, ordinal, same-condition,
 #                                matched, without time-segregated species, screen S1-S8,
-#                                alternatives B1-B3, post hoc P1; fit names mark which is which)
+#                                alternatives B1-B3, post hoc P1; fit names mark which is which).
+#                                structure: every fit is unrestricted except "main", which stays
+#                                model 2 (restricted); model 3 is "main_correlated"
 #   contrast_05_b_signal_summary phylogenetic signal (prior, phylo-only, main) and the
-#                                prevalence - load correlations (phylogenetic, total)
+#                                prevalence - load correlations (phylogenetic, total); the same
+#                                from the models with correlated species effects (1b, 3)
 #   contrast_05_c_slope_summary  slope summaries of every fit (median, 50 / 95%, pd)
 #   contrast_05_d_responses      per-species responses (stage 1 and same-condition) with traits
-#   contrast_05_e_screen_loo     loo of the screen (vs phylogeny only), alternatives and post hoc
+#   contrast_05_e_screen_loo     (restricted fits) loo of the screen (vs phylogeny only), alternatives and post hoc
 #                                P1 (vs main)
 repo_dir = gsub("size_bd_load_analysis", "", here())
 manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
 
-all_slope_draws = bind_rows(slope_draws,
+all_slope_draws = bind_rows(get_slopes(restricted_fits$main, "main"),
+                            slope_draws %>% mutate(fit = if_else(fit == "main", "main_correlated", fit)),
                             get_slopes(fit_matched, "main_matched"),
                             get_slopes(fit_no_tseg, "main_no_time_segregated"),
-                            screen_draws, alt_draws, posthoc_draws)
+                            screen_draws, alt_draws, posthoc_draws) %>%
+  mutate(structure = if_else(fit == "main", "restricted", "unrestricted"))
 write_parquet(all_slope_draws, paste0(manuscript_data_dir, "contrast_05_a_slope_draws.parquet"))
-write_csv(bind_rows(signal_compare_summary, total_cor_summary),
+write_csv(bind_rows(signal_compare_summary, total_cor_summary, signal_correlated_summary),
           paste0(manuscript_data_dir, "contrast_05_b_signal_summary.csv"))
-write_csv(summarise_slopes(all_slope_draws, fit),
+write_csv(summarise_slopes(all_slope_draws, structure, fit),
           paste0(manuscript_data_dir, "contrast_05_c_slope_summary.csv"))
 write_csv(bind_rows(responses_main %>% mutate(source = "stage 1"),
                     responses_sc %>% mutate(source = "same-condition")) %>%
