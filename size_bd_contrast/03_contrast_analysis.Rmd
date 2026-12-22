@@ -1761,14 +1761,15 @@ year_pattern_draws = function(units, get_m) {
 # pattern; a band of curves that rises or falls together is a pattern even when each event's
 # interval includes 0. pooled across site-years (see caveats). drawn only within 15 days of an
 # observed event and broken across sampling gaps (a spline across a gap invents a shape), and
-# only for species with >= 10 events. `transform` maps the fitted curve to the plotting scale
-season_curve_draws = function(units, get_m, transform = identity) {
+# only for species with >= 10 events. `transform` maps the fitted curve to the plotting scale.
+# n_draws: 100 for the spaghetti plots; the manuscript export uses up to 1000 for its bands
+season_curve_draws = function(units, get_m, transform = identity, n_draws = 100) {
   units %>%
     group_by(job, taxon_capture, part) %>%
     group_modify(function(u, key) {
       m = get_m(key$job, key$part)
       if (is.null(m) || nrow(u) < 10) return(tibble())
-      m = m[seq_len(min(100, nrow(m))), u$group_id, drop = FALSE]
+      m = m[seq_len(min(n_draws, nrow(m))), u$group_id, drop = FALSE]
       basis = splines::ns(u$season_day, df = 3)
       grid = seq(min(u$season_day), max(u$season_day), by = 1)
       near = vapply(grid, function(g) min(abs(g - u$season_day)) <= 15, logical(1))
@@ -1868,6 +1869,25 @@ plot_season_curves = function(part_name) {
 
 p_season_prev = plot_season_curves("prevalence")
 p_season_load = plot_season_curves("load")
+
+# for the manuscript's combined seasonal figure (build_intermediates.Rmd, "season_combined", with
+# 11's within-population curves; 2026-12-22): the same smooths from up to 1000 draws, as pointwise
+# median and 50 / 95% bands, the event medians behind them, and each species' event sd label
+# (curves are flat by construction where it is "mostly prior"). calendar_day = origin + season_day
+# (runs past 365 for seasons crossing the new year, as in the plots above)
+season_curve_bands = season_curve_draws(season_units, get_event_contrasts, n_draws = 1000) %>%
+  group_by(taxon_capture, part, season_day, segment) %>%
+  summarise(median = median(value),
+            lower_50 = quantile(value, 0.25), upper_50 = quantile(value, 0.75),
+            lower_95 = quantile(value, 0.025), upper_95 = quantile(value, 0.975),
+            .groups = "drop") %>%
+  left_join(season_origins, by = "taxon_capture") %>%
+  mutate(calendar_day = coalesce(origin_doy, 1) + season_day)
+season_curve_events = season_units %>%
+  filter(paste(taxon_capture, part) %in% paste(season_curve_bands$taxon_capture, season_curve_bands$part)) %>%
+  left_join(sd_label_of("pop_year_event") %>% rename(event_sd_label = sd_label), by = c("job", "part")) %>%
+  transmute(taxon_capture, part, group_id, season_day, calendar_day = origin_doy + season_day,
+            contrast_median, event_sd_label)
 p_season_prev
 p_season_load
 
@@ -2477,5 +2497,9 @@ write_parquet(desc_data, paste0(manuscript_data_dir, "contrast_03_g_model_data.p
 ape::write.tree(desc_tree, paste0(manuscript_data_dir, "contrast_03_h_phylo_tree.nwk"))
 # stage 1 prior sensitivity (supplement): power-scaling and contraction, means and sds
 write_csv(prior_sensitivity, paste0(manuscript_data_dir, "contrast_03_i_prior_sensitivity.csv"))
+# seasonal smooths of the event contrasts (bands) and their events, for the combined seasonal
+# figure with 11 (log odds ratio / log fold difference; "Patterns across the season and years")
+write_parquet(season_curve_bands, paste0(manuscript_data_dir, "contrast_03_j_season_curves.parquet"))
+write_csv(season_curve_events, paste0(manuscript_data_dir, "contrast_03_k_season_events.csv"))
 
 ```

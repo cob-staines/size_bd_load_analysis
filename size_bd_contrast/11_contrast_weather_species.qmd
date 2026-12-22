@@ -21,7 +21,9 @@ and the anomaly comparison in `04`, README decision log):
   load also >= 2 positives per stage), with their sampling standard errors, as in `04`. No stage
   1 output, so no shrinkage toward the species mean.
 - **covariates**: 30-day mean daily max temperature anomaly (deg C), 10-day precipitation anomaly
-  (log2(mm + 1), per doubling), day of year (per 10 days); each centered within population, so
+  (log2(mm + 1), per doubling), day of the season (per 10 days; days since the species' seasonal
+  origin, as in `03`, so a season crossing the new year stays continuous; since 2026-12-22,
+  before that calendar day of year); each centered within population, so
   only differences among a population's events inform the slopes. Anomalies from `10`
   (`10_anomaly_events.csv`; 1991-2020 normals, CHIRTS-ERA5 and CHIRPS).
 - **species rule** (sampling design only, no results): events in populations with >= 2
@@ -71,6 +73,13 @@ source(here("size_bd_contrast", "contrast_data_functions.R"))
 source(here("size_bd_contrast", "report_functions.R"))
 # "rana_sierrae" -> "Rana sierrae" (as in 10)
 species_label = function(taxon) str_to_sentence(gsub("_", " ", taxon))
+
+# each species' seasonal origin (day of year at the middle of its longest sampling gap,
+# 00g_season_origins.Rmd), as in 03: day of the season = days since the origin, so a season that
+# crosses the new year (S. flotator: November - January events) stays continuous
+season_origins = read_csv(file.path(intermediates_dir, "00g_season_origins.csv"),
+                          show_col_types = FALSE) %>%
+  select(taxon_capture, origin_doy)
 
 included = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), show_col_types = FALSE) %>%
   filter(include) %>%
@@ -144,6 +153,12 @@ event_anomalies = read_csv(file.path(intermediates_dir, "10_anomaly_events.csv")
 prepare = function(ev) {
   ev %>%
     inner_join(event_anomalies, by = c("taxon_capture", "pop_year_event")) %>%
+    left_join(season_origins, by = "taxon_capture") %>%
+    # day of the season (0 = the species' origin). until 2026-12-22 calendar day of year was used;
+    # that differs only for S. flotator, whose January event sat before its June events instead of
+    # after its December ones. for every other species the shift is a constant, so the centered
+    # values below are unchanged
+    mutate(season_day = (doy - coalesce(origin_doy, 1)) %% 365) %>%
     group_by(taxon_capture, population) %>%
     filter(n() >= min_events_population) %>%
     group_by(taxon_capture) %>%
@@ -151,7 +166,7 @@ prepare = function(ev) {
     group_by(taxon_capture, population) %>%
     mutate(temp_c = temp_anom - mean(temp_anom),
            precip_c = precip_anom - mean(precip_anom),
-           doy_c = (doy - mean(doy)) / 10,
+           doy_c = (season_day - mean(season_day)) / 10,
            # curvature term, in (10 days)^2. centered within population like the others, so each
            # species' intercept still means "the contrast at its populations' average date and
            # anomalies". a negative coefficient = a hump (the contrast is highest mid-season)
@@ -378,28 +393,76 @@ season_grid = imap_dfr(model_data, function(d, part) {
     reframe(taxon_capture, x = seq(lo, hi, length.out = 50)) %>%
     mutate(part = part)
 })
-season_curves = slope_draws %>%
+# species intercepts (b_species, no ":"): every covariate is centred within population, so the
+# intercept is the subadult - adult contrast at a population's average date and average weather,
+# for a typical population (population and site-year effects at 0). added to the seasonal change
+# below, it puts the curve on the contrast's own scale (0 = no difference between stages), the
+# scale of 03's seasonal curves (2026-12-22, for the combined seasonal figure)
+get_intercept_draws = function(fit, part) {
+  as_draws_df(fit, variable = "^b_species[^:]*$", regex = TRUE) %>%
+    as_tibble() %>%
+    select(starts_with("b_")) %>%
+    mutate(.draw = row_number()) %>%   # same draw order as get_slope_draws
+    pivot_longer(-.draw, names_to = "coef", values_to = "intercept") %>%
+    transmute(.draw, part = part, taxon_capture = str_remove(coef, "^b_species"), intercept)
+}
+intercept_draws = imap_dfr(all_fits, function(fit, name) {
+  get_intercept_draws(fit, str_split_i(name, "\\.", 2)) %>%
+    mutate(model = str_split_i(name, "\\.", 1))
+})
+
+# per draw and day: change = seasonal terms only (relative to the average date, 0 there);
+# level = intercept + change (the contrast itself)
+season_curve_draws = slope_draws %>%
   filter(model == "quadratic", term %in% c("doy_c", "doy2_c")) %>%
   select(.draw, part, taxon_capture, term, slope) %>%
   pivot_wider(names_from = term, values_from = slope) %>%
+  left_join(intercept_draws %>% filter(model == "quadratic") %>% select(-model),
+            by = c(".draw", "part", "taxon_capture")) %>%
   inner_join(season_grid, by = c("part", "taxon_capture"), relationship = "many-to-many") %>%
-  mutate(change = doy_c * x + doy2_c * x^2) %>%
+  mutate(change = doy_c * x + doy2_c * x^2,
+         level = intercept + change)
+season_curves = season_curve_draws %>%
   group_by(part, taxon_capture, x) %>%
-  summarise(median = median(change), lower_95 = quantile(change, 0.025),
-            upper_95 = quantile(change, 0.975), .groups = "drop")
+  summarise(median = median(change),
+            lower_50 = quantile(change, 0.25), upper_50 = quantile(change, 0.75),
+            lower_95 = quantile(change, 0.025), upper_95 = quantile(change, 0.975),
+            abs_median = median(level),
+            abs_lower_50 = quantile(level, 0.25), abs_upper_50 = quantile(level, 0.75),
+            abs_lower_95 = quantile(level, 0.025), abs_upper_95 = quantile(level, 0.975),
+            .groups = "drop") %>%
+  mutate(days = x * 10)
+
+# the main (linear) model's seasonal line over the same days, for comparison with the curve:
+# b_doy * x (relative to the average date) and b_species + b_doy * x (the contrast itself; the
+# linear fit's own intercept) (2026-12-22, for the combined seasonal figure)
+season_lines = slope_draws %>%
+  filter(model == "linear", term == "doy_c") %>%
+  select(.draw, part, taxon_capture, slope) %>%
+  left_join(intercept_draws %>% filter(model == "linear") %>% select(-model),
+            by = c(".draw", "part", "taxon_capture")) %>%
+  inner_join(season_grid, by = c("part", "taxon_capture"), relationship = "many-to-many") %>%
+  mutate(change = slope * x, level = intercept + change) %>%
+  group_by(part, taxon_capture, x) %>%
+  summarise(linear_median = median(change), linear_lower_95 = quantile(change, 0.025),
+            linear_upper_95 = quantile(change, 0.975),
+            abs_linear_median = median(level), abs_linear_lower_95 = quantile(level, 0.025),
+            abs_linear_upper_95 = quantile(level, 0.975), .groups = "drop")
+season_curves = season_curves %>% left_join(season_lines, by = c("part", "taxon_capture", "x"))
 
 season_plot = season_curves %>%
   mutate(part = factor(part, levels = c("prevalence", "load")),
          species = species_label(taxon_capture)) %>%
   ggplot(aes(x * 10, median)) +
   geom_hline(yintercept = 0, linetype = "dashed") +
-  geom_ribbon(aes(ymin = lower_95, ymax = upper_95), fill = "grey80") +
+  geom_ribbon(aes(ymin = lower_95, ymax = upper_95), fill = "grey85") +
+  geom_ribbon(aes(ymin = lower_50, ymax = upper_50), fill = "grey65") +
   geom_line() +
   facet_wrap(~ part + species, scales = "free", ncol = 4,
              labeller = labeller(species = label_wrap_gen(25))) +
   labs(x = "days from the population's average sampling date",
        y = "change in the subadult - adult contrast\n(logit for prevalence, log load for load)",
-       subtitle = paste("quadratic day-of-year term; posterior median and 95% interval, relative",
+       subtitle = paste("quadratic day-of-year term; posterior median, 50% and 95% intervals, relative",
                         "to the average date; 5th-95th percentile of sampled days")) +
   theme_bw() +
   theme(strip.text = element_text(face = "italic"))
@@ -488,4 +551,49 @@ if (requireNamespace("priorsense", quietly = TRUE)) {
     priorsense::powerscale_sensitivity(fit, variable = slopes)
   })
 }
+```
+
+# Manuscript exports
+```{r}
+# manuscript inputs (build_intermediates.Rmd, chunk "weather_species"; since 2026-12-22, replacing
+# contrast_10_a_weather_anomaly_slopes.csv). values stay on the natural-log scale (log odds ratio
+# for prevalence, log fold difference for load); the manuscript labels them as ratios
+repo_dir = gsub("size_bd_load_analysis", "", here())
+manuscript_data_dir = paste0(repo_dir, "size-bd-dynamics-manuscript/resources/01_essential_data/")
+
+# every slope, both seasonal forms (model = linear / quadratic): weather, day of year, curvature
+write_csv(slope_summary, paste0(manuscript_data_dir, "contrast_11_a_weather_species_slopes.csv"))
+# seasonal curves from the quadratic form: change in the contrast vs days from the population's
+# average sampling date (5th-95th percentile of sampled days). calendar_day places each curve on
+# the calendar at the species' average day of the season (mean over its events) for a month axis:
+# origin + average day of the season + days, so values can run past 365 (seasons crossing the new
+# year stay continuous). approximate: each population's curve is centered on its own average date
+# (populations' average dates spread by sd ~10-25 days in the Rana species and L. clamitans, ~47
+# in S. flotator). abs_*: the same curves (and linear lines) plus the species intercept, i.e. the
+# contrast itself for a typical population (0 = no difference between stages; 2026-12-22)
+season_centers = imap_dfr(model_data, ~ .x %>%
+                            group_by(taxon_capture) %>%
+                            summarise(part = .y, origin_doy = first(coalesce(origin_doy, 1)),
+                                      center_season_day = mean(season_day), .groups = "drop"))
+# prior_sensitive: power-scaling flags either seasonal term (doy_c, doy2_c) of the quadratic fit
+# (the curve then partly reflects the prior; marked in the figure)
+season_prior_flags = imap_dfr(weather_fits_doy2, function(fit, part) {
+  if (!requireNamespace("priorsense", quietly = TRUE)) return(tibble())
+  v = grep("^b_species.*:doy2?_c$", variables(fit), value = TRUE)
+  as_tibble(priorsense::powerscale_sensitivity(fit, variable = v)) %>%
+    transmute(part = part, taxon_capture = str_match(variable, "^b_species(.*):")[, 2],
+              flagged = diagnosis != "-")
+}) %>%
+  group_by(part, taxon_capture) %>%
+  summarise(prior_sensitive = any(flagged), .groups = "drop")
+write_csv(season_curves %>%
+            left_join(season_centers, by = c("part", "taxon_capture")) %>%
+            left_join(season_prior_flags, by = c("part", "taxon_capture")) %>%
+            mutate(calendar_day = origin_doy + center_season_day + days) %>%
+            select(part, taxon_capture, days, calendar_day, center_season_day, origin_doy,
+                   median, lower_50, upper_50, lower_95, upper_95,
+                   linear_median, linear_lower_95, linear_upper_95,
+                   abs_median, abs_lower_50, abs_upper_50, abs_lower_95, abs_upper_95,
+                   abs_linear_median, abs_linear_lower_95, abs_linear_upper_95, prior_sensitive),
+          paste0(manuscript_data_dir, "contrast_11_b_weather_season_curves.csv"))
 ```

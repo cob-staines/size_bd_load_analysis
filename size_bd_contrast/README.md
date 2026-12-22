@@ -1074,7 +1074,8 @@ test of whether weather matters in any species. Fixed before the run:
 - *data*: empirical contrasts of co-sampled events (>= 5 swabs per stage; load also >= 2
   positives per stage) with their sampling se, as in `04`. No stage 1 output, so no shrinkage.
 - *covariates*: 30-day max temperature anomaly (per 1 deg C), log2 10-day precipitation anomaly
-  (per doubling), day of year (per 10 days), each centered within population. Anomalies from `10`
+  (per doubling), day of the season (per 10 days; days since the species' seasonal origin from
+  `00g`, as in `03`; calendar day of year until 2026-12-22), each centered within population. Anomalies from `10`
   with 1991-2020 normals per grid cell (CHIRTS-ERA5 and CHIRPS; see the weather data entry,
   decision log 2026-12-21).
 - *species rule* (sampling design, no results): events in populations with >= 2 co-sampled
@@ -1849,6 +1850,46 @@ Dated one-liners; the reasoning is in the linked sections.
   controls here and `03` describes season. An absolute (overall infection) version was
   considered and not pursued: it would need a distinct model (stage-level response), as the
   contrast cancels anything shared by both stages.
+- 2026-12-22 (later): day of year in `11` replaced by day of the season (days since each species'
+  seasonal origin, `00g_season_origins.csv`, as in `03`). Found after the results, while
+  preparing a month axis for the seasonal figure: calendar day of year starts on 1 January, so
+  for *S. flotator* (Panama; origin day 81) a January event (rio_marta, day 14) sat as the
+  earliest point of its population's season, ~160 days before its June events, instead of after
+  the November - December events (sophia_stream, days 315 and 345). A specification error, not a
+  choice made from results; the origin was fixed earlier from sampling gaps. Every other
+  species has no events between its origin and 1 January, so its centered values are unchanged
+  (checked: the load fits do not refit). Refit: the two prevalence fits. Two-window sampling
+  remains a limit for *S. flotator*: a population's average date can fall between windows (rio_marta
+  ~day 125, never sampled), and a quadratic cannot describe two seasons; with 13 events in 3
+  populations its seasonal curve is not interpreted. The manuscript seasonal figure now has a month
+  axis: each curve placed at the species' average sampling date, approximate since populations'
+  average dates differ (sd ~10-25 days for the *Rana* species and *L. clamitans*, ~47 for
+  *S. flotator*).
+- 2026-12-22 (later): combined seasonal figure planned and drafted (manuscript placement open).
+  Per component, columns = the `03` seasonal-curve species (prevalence 7, load 4), rows = `03`
+  stage 1 curves (level of the contrast; natural spline per draw, pooled across populations,
+  now exported as pointwise median and 50 / 95% bands from up to 1000 draws, with the event
+  medians) and `11` quadratic curves (within population, relative to the average date, with the
+  main linear model's line). Shared month axis per column, shared vertical span within a row,
+  `*` on poorly informed curves (`03`: event sd mostly prior; `11`: seasonal terms flagged by
+  power-scaling). No refits: `03`'s cached draws, `11`'s fits.
+- 2026-12-22 (later): the combined figure's `11` row moved to the contrast's own scale (option B
+  of three considered: re-centre `03` at the average date; add the intercept to `11`; make `03`
+  within-population). The curve now adds the species intercept (`b_species`: with every
+  covariate centred within population, the contrast at the average date and average weather for
+  a typical population) to the seasonal terms, draw by draw, so 1 means no difference between
+  stages in both rows. The linear line uses the linear fit's own intercept. Exported as `abs_*`
+  columns in `contrast_11_b`; the relative columns stay for the standalone `11` season figure and
+  the text. The bands widen with the intercept's uncertainty. The rows still differ in kind:
+  `03` is pooled across populations (between-population timing mixed in, bands conditional on
+  the sampled events), `11` is within population. Vertical span still shared within each row,
+  not across rows (revisit after viewing).
+- 2026-12-22 (later): with both rows on the contrast's own scale, the combined figure's y limits
+  are now identical within each species column (the range of both rows' 95% bands), so the two
+  routes compare directly per species; spans differ between columns (no longer shared within a
+  row, so one wide panel, e.g. *R. muscosa* load, no longer compresses other species). The limits
+  also cover the event points and the linear lines: with bands alone, 41 of 134 *R. sierrae* load
+  points and 93 of 182 *R. sierrae* prevalence points sat at the panel edges.
 
 ## Open questions
 
@@ -1903,8 +1944,19 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
 - [x] `10`: rewritten 2026-12-21 (1991-2020 normals, anomalies only; regressions retired); run
   2026-12-22, all 481 cells and 4167 events usable. `04`'s anomaly comparison reads the new `10_anomaly_events.csv` and would
   refit on a rerun (superseded by `11`; leave it as run on 2026-12-16 unless needed).
-- [ ] `11`: both forms run 2026-12-22 and reviewed (Downstream models). Re-render once for the
-  revised figures (weather slopes only; new seasonal-curve figure; fits load from file). Stale 2026-12-16 outputs of the old `10`
+- [ ] `11`: both forms run 2026-12-22 and reviewed (Downstream models). Day of the season since
+  2026-12-22 (decision log): re-render `11` to refit the two prevalence fits (linear and
+  quadratic; the load fits are unchanged and load from file), review the *S. flotator* and
+  prevalence numbers, then re-render `build_intermediates.Rmd` and update the prevalence numbers
+  in the manuscript text (results: *R. muscosa* temperature, *A. cascadae* precipitation,
+  *R. sierrae* prevalence season; methods: "day of the season").
+- [ ] Combined seasonal figure (2026-12-22; `build_intermediates.Rmd`, "season_combined"; one
+  figure per component: stage 1 curves from `03` above, `11` within-population curves below):
+  re-render `03` (export chunks only, refresh = FALSE) for `contrast_03_j_season_curves.parquet`
+  and `contrast_03_k_season_events.csv`, and `11` for the linear seasonal line and prior flags in
+  `contrast_11_b`; then decide its place in the manuscript. The `fig-weather-season` caption
+  wrongly calls the *S. flotator* curve prior-sensitive: only *R. muscosa* load's seasonal terms
+  are flagged (its *S. flotator* flags are on weather slopes). Stale 2026-12-16 outputs of the old `10`
   (`10_anomaly_slopes.csv`, `10_anomaly_prechecks.csv`, figures `10_anomaly_slopes.png`,
   `10_anomaly_scatter.png`, `10_anomaly_intercept_slopes.png`) to remove or archive. Manuscript methods, results and the weather figure (replaces
   `fig-weather-anomaly`).
