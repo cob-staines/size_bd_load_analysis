@@ -1,0 +1,303 @@
+---
+title: "Contrast and weather, per species"
+format:
+  html:
+    toc: true
+df-print: kable
+---
+
+Purpose (Q5; README "Downstream models", "Weather slopes per species"; planned 2026-12-21): an
+exploratory demonstration of how a weather pattern in the subadult - adult contrast can be looked
+for **without assuming that seasonal variation is driven by weather**. Season is removed by
+construction: weather enters as anomalies (departures from each grid cell's 1991-2020 normal for
+that day of year), and day of year is a covariate. The question per species: within a
+population, do co-sampled events that are warmer or wetter than normal for their date have a
+different contrast?
+
+Design (fixed 2026-12-21, before this script was run; replaces the per-draw regressions in `10`
+and the anomaly comparison in `04`, README decision log):
+
+- **data**: empirical contrasts of co-sampled survey events (>= `min_swabs_unit` swabs per stage;
+  load also >= 2 positives per stage), with their sampling standard errors, as in `04`. No stage
+  1 output, so no shrinkage toward the species mean.
+- **covariates**: 30-day mean daily max temperature anomaly (deg C), 10-day precipitation anomaly
+  (log2(mm + 1), per doubling), day of year (per 10 days); each centered within population, so
+  only differences among a population's events inform the slopes. Anomalies from `10`
+  (`10_anomaly_events.csv`; 1991-2020 normals, CHIRTS-ERA5 and CHIRPS).
+- **species rule** (sampling design only, no results): events in populations with >= 2
+  co-sampled events (a population's only event carries no within-population information);
+  species with >= 10 such events. With the 2026-11-12 data: prevalence 5 species, load 3.
+- **models**: one per component (prevalence, load), each species with its own intercept and
+  slopes (fixed effects, no pooling: with 3-5 species an across-species sd would be prior-
+  dominated), population and population-year random intercepts, residual sd shared across
+  species.
+- **reporting**: every species x component x weather slope (16 with the counts above): posterior
+  median, 50 / 95% intervals, pd, support label (`f_draw_agg`). Exploratory: no correction for
+  multiple slopes; about 1 in 20 slopes would show "strong" support by chance alone.
+
+Run order: `00b_model_data.Rmd`, `01_contrast_tiers.Rmd` (species table),
+`10_contrast_weather_anomaly.Rmd` (anomalies), then this script. Fits are small (hundreds of
+rows) and cached with `file =`.
+
+# Setup
+```{r}
+#| output: false
+
+librarian::shelf(tidyverse, here, brms, cmdstanr, posterior, tidybayes)
+set_cmdstan_path(Sys.getenv("cmd_stan_path"))
+
+weather_dir = here("size_bd_contrast", "models", "weather_species")
+dir.create(weather_dir, recursive = TRUE, showWarnings = FALSE)
+intermediates_dir = here("size_bd_contrast", "intermediates")
+figures_dir = here("size_bd_contrast", "figures")
+
+# model data: frozen 2026-11-12 copy of 00b_model_data.Rmd's output (its header)
+load(file.path(intermediates_dir, "00b_model_data_2026-11-12.RData"))
+
+# constants (min_swabs_unit, response_col), add_contrast_groups()
+source(here("size_bd_contrast", "contrast_data_functions.R"))
+# f_draw_agg(), conv_check()
+source(here("size_bd_contrast", "report_functions.R"))
+# "rana_sierrae" -> "Rana sierrae" (as in 10)
+species_label = function(taxon) str_to_sentence(gsub("_", " ", taxon))
+
+included = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), show_col_types = FALSE) %>%
+  filter(include) %>%
+  pull(taxon_capture)
+
+# fixed before the run (design above)
+min_pos_load = 2          # positives per stage for a load contrast (as in 04)
+min_events_population = 2 # co-sampled events a population needs to contribute
+min_events_species = 10   # events (in such populations) a species needs
+```
+
+# Events and empirical contrasts
+```{r}
+# one row per event; counts and mean log load per stage. same construction as 04 ("Events and
+# climate", "Empirical contrasts")
+contrast_data = brms_data %>%
+  filter(taxon_capture %in% included) %>%
+  add_contrast_groups() %>%
+  mutate(log_load = if_else(.data[[response_col]] > 0, log(.data[[response_col]]), NA_real_))
+
+events = contrast_data %>%
+  group_by(taxon_capture, population, year, pop_year, pop_year_event) %>%
+  summarise(n_ad = sum(life_stage_simple == "adult"),
+            n_sub = sum(life_stage_simple == "subadult"),
+            pos_ad = sum(life_stage_simple == "adult" & !is.na(log_load)),
+            pos_sub = sum(life_stage_simple == "subadult" & !is.na(log_load)),
+            mean_ll_ad = mean(log_load[life_stage_simple == "adult"], na.rm = TRUE),
+            mean_ll_sub = mean(log_load[life_stage_simple == "subadult"], na.rm = TRUE),
+            .groups = "drop")
+
+# prevalence: empirical logit difference, subadult - adult (positive = subadults more often
+# infected), 0.5 added to each cell so 0/5 or 5/5 stay finite (Haldane correction);
+# se = sqrt(sum of 1 / (cell + 0.5)) over the four cells
+prev_events = events %>%
+  filter(n_ad >= min_swabs_unit, n_sub >= min_swabs_unit) %>%
+  mutate(contrast = log((pos_sub + 0.5) / (n_sub - pos_sub + 0.5)) -
+           log((pos_ad + 0.5) / (n_ad - pos_ad + 0.5)),
+         se = sqrt(1 / (pos_sub + 0.5) + 1 / (n_sub - pos_sub + 0.5) +
+                     1 / (pos_ad + 0.5) + 1 / (n_ad - pos_ad + 0.5)))
+
+# load: difference in mean log load among positives, subadult - adult. the se uses each species'
+# pooled within-event sd of log load (2-3 positives alone give an unstable sd)
+sd_log_load = contrast_data %>%
+  filter(!is.na(log_load)) %>%
+  group_by(taxon_capture, pop_year_event, life_stage_simple) %>%
+  filter(n() >= 2) %>%
+  mutate(resid = log_load - mean(log_load)) %>%
+  group_by(taxon_capture) %>%
+  summarise(sd_ll = sqrt(sum(resid^2) / (n() - n_distinct(paste(pop_year_event, life_stage_simple)))),
+            .groups = "drop")
+
+load_events = events %>%
+  filter(n_ad >= min_swabs_unit, n_sub >= min_swabs_unit,
+         pos_ad >= min_pos_load, pos_sub >= min_pos_load) %>%
+  left_join(sd_log_load, by = "taxon_capture") %>%
+  mutate(contrast = mean_ll_sub - mean_ll_ad,
+         se = sd_ll * sqrt(1 / pos_sub + 1 / pos_ad))
+```
+
+# Anomalies, species rule, centering
+```{r}
+# per-event anomalies from 10 (mean over the event's swabs; usable = every swab has an anomaly)
+event_anomalies = read_csv(file.path(intermediates_dir, "10_anomaly_events.csv"),
+                           show_col_types = FALSE) %>%
+  filter(usable) %>%
+  select(taxon_capture, pop_year_event, temp_anom, precip_anom, doy)
+
+# join, apply the species rule, then center within population. centering uses the modeled events
+# only, so with the population intercepts each slope compares a population's events with each
+# other: "warmer than normal for the date, relative to this population's other events"
+prepare = function(ev) {
+  ev %>%
+    inner_join(event_anomalies, by = c("taxon_capture", "pop_year_event")) %>%
+    group_by(taxon_capture, population) %>%
+    filter(n() >= min_events_population) %>%
+    group_by(taxon_capture) %>%
+    filter(n() >= min_events_species) %>%
+    group_by(taxon_capture, population) %>%
+    mutate(temp_c = temp_anom - mean(temp_anom),
+           precip_c = precip_anom - mean(precip_anom),
+           doy_c = (doy - mean(doy)) / 10) %>%
+    ungroup() %>%
+    mutate(species = factor(taxon_capture))
+}
+model_data = list(prevalence = prepare(prev_events), load = prepare(load_events))
+
+# what each species rests on: events, populations, and the spread of each covariate within
+# populations (a slope needs spread)
+(data_summary = imap_dfr(model_data, function(d, part) {
+  d %>%
+    group_by(taxon_capture) %>%
+    summarise(events = n(), populations = n_distinct(population),
+              population_years = n_distinct(pop_year),
+              sd_temp = sd(temp_c), sd_precip = sd(precip_c), sd_doy_10 = sd(doy_c),
+              # anomalies should be nearly unrelated to timing; a strong correlation makes the
+              # weather and day-of-year slopes hard to separate
+              cor_temp_doy = cor(temp_c, doy_c), cor_precip_doy = cor(precip_c, doy_c),
+              median_se = median(se), .groups = "drop") %>%
+    mutate(part = part, .before = 1)
+}) %>%
+  mutate(across(where(is.double), ~ round(.x, 2))))
+```
+
+# Models
+```{r}
+# one meta-regression per component:
+#   contrast | se(se, sigma = TRUE)  y ~ N(mu, sqrt(sigma^2 + se^2)): each event's known sampling
+#                                    se plus sigma, event-to-event variation beyond sampling noise
+#                                    (shared across species)
+#   0 + species                      each species' mean contrast (at its populations' average
+#                                    anomalies and date)
+#   species:(temp_c + precip_c + doy_c)
+#                                    each species' own slopes; no pooling across species
+#   (1 | species:population)         populations differ in their mean contrast
+#   (1 | species:pop_year)           events of the same population-year are more alike. needed
+#                                    where a population-year has several co-sampled events
+#                                    (R. cascadae: 83 events in 31 population-years), or their
+#                                    slopes would be too certain. where events are nearly one per
+#                                    population-year (R. sierrae: 162 in 132) this sd and sigma are
+#                                    hard to separate; both are shared across species, so the
+#                                    species with repeated events inform the split
+weather_formula = bf(contrast | se(se, sigma = TRUE) ~
+                       0 + species + species:temp_c + species:precip_c + species:doy_c +
+                       (1 | species:population) + (1 | species:pop_year))
+
+# priors on the contrast scale (logit for prevalence, log load for load), as in 04:
+# species contrasts normal(0, 2) / normal(0, 3); slopes normal(0, 0.5) (a 1 deg C, one doubling
+# or 10-day step moving the contrast by more than ~1 unit is implausible); sds exponential(1)
+# brms has no class-level prior for "interaction terms only", so set the slopes coefficient by
+# coefficient: intercepts (species*) keep normal(0, contrast_sd), slopes (species*:*) get
+# normal(0, 0.5)
+weather_priors = function(data, contrast_sd) {
+  coefs = get_prior(weather_formula, data = data, family = gaussian()) %>%
+    filter(class == "b", coef != "") %>%
+    pull(coef)
+  slope_coefs = coefs[grepl(":", coefs)]
+  c(set_prior(paste0("normal(0, ", contrast_sd, ")"), class = "b"),
+    set_prior("normal(0, 0.5)", class = "b", coef = slope_coefs),
+    set_prior("exponential(1)", class = "sd"),
+    set_prior("exponential(1)", class = "sigma"))
+}
+
+fit_weather = function(data, contrast_sd, name) {
+  brm(weather_formula, data = data, family = gaussian(),
+      prior = weather_priors(data, contrast_sd),
+      control = list(adapt_delta = 0.99, max_treedepth = 12),
+      chains = 4, iter = 4000, warmup = 2000, seed = 128, cores = 4, backend = "cmdstanr",
+      file = file.path(weather_dir, name), file_refit = "on_change")
+}
+
+weather_fits = list(
+  prevalence = fit_weather(model_data$prevalence, 2, "weather_species_prevalence"),
+  load       = fit_weather(model_data$load,       3, "weather_species_load"))
+
+# sampler checks (targets in conv_check)
+map_dfr(weather_fits, conv_check, .id = "fit")
+
+# the priors actually used (check the slopes got normal(0, 0.5))
+map(weather_fits, ~ prior_summary(.x) %>% filter(class == "b") %>% distinct(prior, coef) %>% head(4))
+```
+
+# Results
+```{r}
+#| fig-height: 5
+#| fig-width: 10
+
+# per-species slopes: change in the contrast per 1 deg C (temperature), per doubling of 10-day
+# precipitation, per 10 days (day of year). b_species<name>:<term>
+slope_draws = imap_dfr(weather_fits, function(fit, part) {
+  as_draws_df(fit, variable = "^b_species.*:", regex = TRUE) %>%
+    as_tibble() %>%
+    select(starts_with("b_")) %>%
+    mutate(.draw = row_number()) %>%
+    pivot_longer(-.draw, names_to = "coef", values_to = "slope") %>%
+    mutate(part = part,
+           taxon_capture = str_match(coef, "^b_species(.*):")[, 2],
+           term = str_match(coef, ":(.*)$")[, 2])
+})
+
+(slope_summary = slope_draws %>%
+  f_draw_agg(c("part", "taxon_capture", "term"), "slope") %>%
+  mutate(across(where(is.double), ~ round(.x, 3))) %>%
+  arrange(part, term, taxon_capture))
+
+term_labels = c(temp_c = "temperature anomaly (per 1 deg C)",
+                precip_c = "precipitation anomaly (per doubling)",
+                doy_c = "day of year (per 10 days)")
+
+weather_plot = slope_summary %>%
+  mutate(term = factor(term_labels[term], levels = term_labels),
+         part = factor(part, levels = c("prevalence", "load")),
+         species = species_label(taxon_capture)) %>%
+  ggplot(aes(y = species)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_linerange(aes(xmin = slope_lower_95, xmax = slope_upper_95)) +
+  geom_linerange(aes(xmin = slope_lower_50, xmax = slope_upper_50), linewidth = 1.5) +
+  geom_point(aes(x = slope_median), size = 2) +
+  facet_grid(part ~ term, scales = "free", space = "free_y") +
+  labs(x = "change in the subadult - adult contrast (logit for prevalence, log load for load)",
+       y = NULL,
+       subtitle = "posterior median, 50% and 95% intervals; season removed by construction") +
+  theme_classic() +
+  theme(axis.text.y = element_text(face = "italic"))
+weather_plot
+
+ggsave(file.path(figures_dir, "11_weather_species_slopes.png"), weather_plot,
+       width = 10, height = 5, dpi = 300)
+write_csv(slope_summary, file.path(intermediates_dir, "11_weather_species_slopes.csv"))
+
+# event-to-event (sigma), population and population-year sds per component
+map_dfr(weather_fits, function(fit) {
+  posterior_summary(fit, variable = c("sigma", "sd_species:population__Intercept",
+                                      "sd_species:pop_year__Intercept"),
+                    probs = c(0.025, 0.975)) %>%
+    as_tibble(rownames = "parameter")
+}, .id = "part")
+```
+
+# Checks
+```{r}
+# 1. is a residual sd shared across species reasonable? standardized residuals by species: a
+#    species with sd far from 1 has more (or less) unexplained variation than the shared sigma
+#    assumes, and its intervals are too narrow (or too wide)
+imap_dfr(weather_fits, function(fit, part) {
+  d = fit$data
+  mu = colMeans(posterior_epred(fit))
+  sig = mean(as_draws_df(fit, variable = "sigma")$sigma)
+  tibble(part = part, species = d$species,
+         z = (d$contrast - mu) / sqrt(sig^2 + d$se^2))
+}) %>%
+  group_by(part, species) %>%
+  summarise(n = n(), sd_z = round(sd(z), 2), .groups = "drop")
+
+# 2. prior sensitivity of the slopes (power-scaling; no refit)
+if (requireNamespace("priorsense", quietly = TRUE)) {
+  map(weather_fits, function(fit) {
+    slopes = grep("^b_species.*:", variables(fit), value = TRUE)
+    priorsense::powerscale_sensitivity(fit, variable = slopes)
+  })
+}
+```

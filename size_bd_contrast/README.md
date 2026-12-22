@@ -150,14 +150,16 @@ Seasonal models (`size_bd_season/`) are not part of these questions.
 
 How each question is presented (2026-11-29; decision log). Results are reported in the
 Bayesian language of "How to read the results": in the results text, species mean contrasts by
-their ROPE label (strong / weak support for a meaningful difference, or negligible; 2026-12-11),
+their support for a direction (pd: strong / weak / none; 2026-12-19), with the ROPE labels in the
+supplement and a sentence in the text (none negligible, how many unresolved),
 and correlations and slopes whose 95% interval excludes 0 (pd >= 0.975), with the full set in
 supplement tables. Species are compared
 within a tier, not across tiers (a tier D contrast or an SD that is mostly prior does not answer
 the same question as a tier A one).
 
 - **Q1. Mean contrast.** Main text: cascade plots of the stage 1 contrasts (prevalence and load,
-  all species; tier D as open symbols), possibly with the median-effect scatter. Supplement: the
+  all species; tier D as open symbols), coloured by support for a direction (pd), possibly with
+  the median-effect scatter. Supplement: the same cascade coloured by ROPE label; the
   contrasts on the phylogeny. Takeaway: higher subadult prevalence and load in many species, the
   opposite in others, so not a rule across species. Nuance carried with it: tier D contrasts
   partly compare different sites (12 of 31 species are tier D in both parts); realized vs
@@ -190,8 +192,13 @@ the same question as a tier A one).
   2026-12-16). Elsewhere the correlations are mostly prior. Event intercepts also carry season,
   so "events with more infection" is not given a cause. Part of each species' story, not a
   general pattern.
-- **Q4. Across species.** One table with two sets of columns, phylogeny only and phylogeny +
-  traits: H2 (prevalence, load), the prevalence - load correlation, and in the second set the
+- **Q4. Across species.** Main pair (decided 2026-12-21): the models with correlated
+  non-phylogenetic species effects, without traits (1b) and with traits (3). One figure (H2, the
+  prevalence - load correlations, trait slopes, against their priors) and one supplement table that
+  adds the restricted versions (1, 2), to show that H2 near 1 rests on phylogeny being the only
+  route for covariance. No claim of a phylogenetic effect; correlation and trait associations are
+  the results. Quantities: H2 (prevalence, load), the correlations (phylogenetic,
+  non-phylogenetic, total), and the
   trait slopes (extended larval period, log habitat breadth, aquatic index). LOO (no gain from the
   phylogeny once traits are in) and the robustness fits (leave-one-species-out, without the
   time-segregated species, same-condition contrasts, ordinal coding of age at metamorphosis as
@@ -485,9 +492,9 @@ Examples are from the round 2 fits; numbers will shift with round 3.
 support label from `f_draw_agg` (pd: the probability the contrast has the sign of its median).
 Tier D intervals describe the sampled sites only (Definitions).
 
-The results text describes mean contrasts by their ROPE label (Definitions, "Practical
-relevance"): strong / weak support for a meaningful difference, negligible, or unresolved. pd is
-reported alongside, as the ROPE-free measure of direction: a contrast can have pd near 1 and
+The results text describes mean contrasts by their support for a direction (pd; 2026-12-19).
+The ROPE label (Definitions, "Practical relevance") is reported alongside, in the supplement:
+strong / weak support for a meaningful difference, negligible, or unresolved. A contrast can have pd near 1 and
 still be unresolved when its interval reaches into the ROPE (a small but certain difference).
 **Unresolved is not negligible**: "negligible" needs the whole 95% interval inside the ROPE,
 which only well-informed contrasts reach; wide intervals (many tier C / D species) are
@@ -689,7 +696,8 @@ the main model stays the main result whatever they show.
   Each slope is a marginal association: it includes the effects of every trait correlated with
   it. Reported next to the trait correlation matrix (`08` A1), so a reader sees which
   associations cannot be told apart. Plus H2 per fit, against the phylogeny-only fit: how much
-  of the clade structure each trait takes up.
+  of the clade structure each trait takes up. (H2 reading dropped 2026-12-21: not informed without
+  traits, 1b, so its changes are not informed either.)
 - *B. Alternatives to the main model* (one question each):
   | fit | formula | question |
   |---|---|---|
@@ -735,27 +743,33 @@ handled in two parts (decided 2026-11-26; a third, the check fit below, removed 
   slot, may track data sparsity or lineage, and may absorb real biology (timing is part of being
   a subadult).
 
-Results (`05`, rerun 2026-12-15 after the *P. crucifer* load tier change, C -> D, and `03`
-reprocessed with the refit; medians, 95% intervals). The main-model slopes moved by <= 0.03 from
-the 2026-11-27 run:
+Results (`05`, run 2026-12-21, unrestricted fits; medians, 95% intervals; until then from the
+restricted fits, which `05_predictive_restriction_check.csv` keeps next to these):
 
-| term | main | same-condition (binomial prevalence) | main on same-condition species |
+| term | main (3) | same-condition (binomial prevalence) | main on same-condition species |
 |---|---|---|---|
-| prevalence, extended larval period | +1.42 [0.69, 2.11], pd 1.00 | +0.55 [-0.30, 1.37], pd 0.91 | +1.40 |
-| load, extended larval period | +1.34 [0.35, 2.23], pd 0.99 | +0.72 [-0.81, 2.16], pd 0.83 | +0.80 |
-| prevalence, log habitat breadth | -0.53 [-0.90, -0.15], pd 1.00 | -0.20 [-0.65, 0.28], pd 0.81 | -0.50 |
-| load, log habitat breadth | -0.67 [-1.16, -0.16], pd 0.99 | -0.49 [-1.24, 0.35], pd 0.88 | -0.56 |
-| aquatic index | ~0 | ~0 | ~0 |
+| prevalence, extended larval period | +1.46 [0.73, 2.11], pd 1.00 | +0.55 [-0.31, 1.37], pd 0.90 | +1.40 [0.55, 2.17] |
+| load, extended larval period | +1.35 [0.38, 2.23], pd 1.00 | +0.73 [-0.76, 2.19], pd 0.83 | +0.80 [-0.56, 2.05] |
+| prevalence, log habitat breadth | -0.48 [-0.85, -0.10], pd 0.99 | -0.20 [-0.64, 0.29], pd 0.81 | -0.46 [-0.94, 0.03] |
+| load, log habitat breadth | -0.62 [-1.11, -0.10], pd 0.99 | -0.49 [-1.27, 0.35], pd 0.88 | -0.53 [-1.22, 0.19] |
+| aquatic index | ~0 | ~0 (load +0.39, pd 0.80) | ~0 |
 
-- *robust*: to any single species (leave-one-out; *A. canorus* moves it most, to +1.04
-  prevalence and +0.97 [-0.04, 1.94] load, interval just touching 0 for load; *A. mavortium* is
-  not the driver, +1.20 load without it), to an ordinal coding of age at metamorphosis (total
-  effect D -> E +0.90 prevalence, +1.18 load), to dropping the 11 time-segregated species, where
-  it gets larger (prevalence +1.70 [0.90, 2.40], load +1.65 [0.56, 2.58]; habitat breadth
+- *restricted vs unrestricted*: 23 of 124 distinct slopes (the csv has 130 rows: `main_svl_species` and
+  `drop_rana_luteiventris` are the same fit) move by >= 0.2 posterior sds (largest 0.61, S4
+  load), nearly all of them habitat breadth or body size moving toward 0, and extended larval period
+  alone (S1) moving away from it. The support label changes for 6: stronger for S1 load (weak ->
+  strong); weaker for SVL in B1 prevalence and habitat breadth in the matched fit, prevalence (strong
+  -> weak), and for S4 prevalence, S5 prevalence and the aquatic index without time-segregated species,
+  load (weak -> none). No main-model label changes.
+- *robust*: to any single species (leave-one-out; *A. canorus* moves it most, to +1.05 [0.30, 1.73]
+  prevalence and +0.99 [-0.06, 1.94] load, interval just touching 0 for load; *A. mavortium* is
+  not the driver, +1.25 load without it), to an ordinal coding of age at metamorphosis (total
+  effect D -> E +0.89 prevalence, +1.17 load), to dropping the 11 time-segregated species, where
+  it gets larger (prevalence +1.67 [0.87, 2.37], load +1.62 [0.47, 2.60]; habitat breadth
   unchanged), and to body size and a temperature / region term (alternatives, below). On
   2026-11-27 also to the check fit (co-sampling share slope ~0; fit removed 2026-12-15).
-  Pareto k > 0.7: *A. canorus*, *L. warszewitschii* and *R. cascadae* (both parts);
-  *C. panamansis*, *N. viridescens* and *R. luteiventris* (load).
+  Pareto k > 0.7 (restricted main fit): *A. canorus*, *L. warszewitschii*, *R. cascadae* and
+  *N. viridescens* (both parts); *R. clamitans* (prevalence).
 - *weaker on same-condition contrasts*: the extended-larval effect keeps its direction at
   ~40-55% of its main size. For load the gap is the species set (the main model on the
   same-condition species already drops to +0.80); for prevalence it is the response (the main
@@ -764,25 +778,33 @@ the 2026-11-27 run:
   events: *P. crucifer*, *L. sphenocephalus*, *H. versicolor*). The time-segregated species are not
   what carries the main effect (their contrasts are mixed in sign and noisy; dropping them
   sharpens it). For load, the species without co-sampled load events do carry part of it.
-- *phylogenetic structure (Q4)*: informed without traits. In an intercept-only phylogenetic
-  model, H2 is 0.99 [0.69, 1.00] (prevalence) and 0.96 [0.61, 1.00] (load), against a U-shaped
-  prior (median 0.5, 50% 0.10-0.91, 95% 0.00-1.00; half its mass below 0.1 or above 0.9, as H2 =
-  a^2 / (a^2 + b^2) with both sds exponential(1)): related species have similar contrasts. A high
-  H2 is not unlikely a priori (18% of the prior above 0.955 vs about 75% of the prevalence
-  posterior), so the data pull H2 toward 1 clearly but less than a flat prior would suggest. With the
-  traits in the model, H2 falls back to the prior's range (0.89 [0.02, 1.00], 0.78 [0.01, 1.00]):
-  the traits together take up most of the clade structure (no single trait does, screen below),
-  and loo shows no clear gain from the phylogeny once traits are in (elpd difference -2.5, se
-  2.7, prevalence; -1.7, se 2.0, load). The extended effect stays positive with the phylogenetic
+- *phylogenetic structure (Q4)*: not informed (revised 2026-12-21; until then read as informed
+  without traits). H2 depends on what else may explain the prevalence - load correlation:
+
+  | model | H2 prevalence | H2 load | total correlation |
+  |---|---|---|---|
+  | 1: phylogeny only | 0.99 [0.70, 1.00] | 0.96 [0.60, 1.00] | 0.82 [0.35, 0.96] |
+  | 1b: 1 + correlated species effects | 0.35 [0.00, 1.00] | 0.24 [0.00, 1.00] | 0.75 [0.33, 0.95] |
+  | 2: phylogeny + traits (restricted) | 0.88 [0.02, 1.00] | 0.78 [0.01, 1.00] | 0.38 [-0.12, 0.88] |
+  | 3: 2 + correlated species effects (main) | 0.49 [0.00, 1.00] | 0.38 [0.00, 0.99] | 0.51 [-0.03, 0.88] |
+
+  In 1 and 2 phylogeny is the only route for covariance between the two contrasts, so fitting a
+  strong correlation pushes variance into the phylogenetic effect. Where non-phylogenetic species
+  effects can also be correlated (1b, 3), H2 keeps the U shape of its prior (median 0.5, half its
+  mass below 0.1 or above 0.9, as both sds are exponential(1)): in 1b 29% of the prevalence draws lie
+  below 0.1 and 20% above 0.9, so its median is not "moderate signal". Absence of information, not
+  evidence against phylogenetic structure. Loo shows no clear gain from the phylogeny once traits are
+  in (elpd difference -2.2, se 2.8, prevalence; -1.9, se 2.0, load). The trait slopes do not depend on
+  the choice (model 2 vs 3). The extended effect stays positive with the phylogenetic
   effect included, so there is trait signal beyond relatedness, resting on the species that
   break the overlap: non-*Rana* extended species (*A. canorus*, the most influential;
   *A. mavortium*) and non-extended *Rana* (*R. boylii*, *R. pipiens*, *R. sylvatica*).
-- *prevalence - load correlation*: the total cross-species correlation (phylogenetic +
-  non-phylogenetic species effects, traits in the model) is 0.51 [-0.02, 0.88], pd 0.97:
-  species with larger prevalence gaps tend to have larger load gaps. The phylogenetic-only split
-  is not informed (main 0.57 [-0.45, 0.95]); without traits it is 0.87 [0.45, 0.98], partly
-  shared trait structure. Within-species estimation errors of the two parts are uncorrelated
-  (|r| <= 0.013 for every species), so this is not an estimation artefact.
+- *prevalence - load correlation*: informed. The total cross-species correlation (phylogenetic +
+  non-phylogenetic species effects) is 0.75 [0.33, 0.95] without traits (1b) and 0.51 [-0.03, 0.88],
+  pd 0.97, with them (3): species with larger prevalence gaps tend to have larger load gaps, and
+  traits may explain part of it (the intervals overlap widely). The split into phylogenetic and
+  non-phylogenetic parts is not informed. Within-species estimation errors of the two parts are
+  uncorrelated (|r| <= 0.013 for every species), so this is not an estimation artefact.
 - *asynchrony, narrowed*: some asynchronous, sparsely co-sampled species have strongly negative
   realized prevalence contrasts (*P. crucifer* -2.18, *L. sphenocephalus* -1.40; and, not time-segregated,
   *R. pipiens* -2.05, *P. regilla* -1.76). A plausible mechanism: their subadults are swabbed in
@@ -799,21 +821,22 @@ the 2026-11-27 run:
 
   | fit | trait | prevalence | load | strongest correlations (r) |
   |---|---|---|---|---|
-  | S1 | extended larval period | +1.00 [0.31, 1.68], pd 1.00 | +0.88 [-0.11, 1.79], pd 0.96 | bio1 -0.59, SVL 0.45 |
-  | S2 | log habitat breadth | -0.33 [-0.72, 0.08], pd 0.95 | -0.53 [-1.03, 0.00], pd 0.97 | bio4 0.74, SVL 0.73, bio12 -0.69 |
-  | S3 | aquatic index | +0.08, pd 0.66 | 0.00, pd 0.50 | |
-  | S4 | log adult SVL | -0.23, pd 0.86 | -0.38, pd 0.90 | habitat breadth 0.73 |
-  | S5 | bio1 | -0.12, pd 0.75 | -0.13, pd 0.71 | bio4 -0.82 |
-  | S6 | bio4 | -0.28, pd 0.94 | -0.44, pd 0.95 | habitat breadth 0.74 |
-  | S7 | log bio12 | +0.10, pd 0.68 | +0.20, pd 0.78 | |
-  | S8 | bio15 | +0.48 [0.17, 0.78], pd 1.00 | +0.54 [0.13, 0.94], pd 0.99 | <= 0.29 with all |
+  | S1 | extended larval period | +1.10 [0.41, 1.76], pd 1.00 | +1.00 [0.08, 1.89], pd 0.98 | bio1 -0.59, SVL 0.45 |
+  | S2 | log habitat breadth | -0.28 [-0.71, 0.13], pd 0.91 | -0.47 [-0.98, 0.06], pd 0.96 | bio4 0.74, SVL 0.73, bio12 -0.69 |
+  | S3 | aquatic index | +0.06, pd 0.61 | -0.01, pd 0.51 | |
+  | S4 | log adult SVL | -0.11, pd 0.69 | -0.20, pd 0.75 | habitat breadth 0.73 |
+  | S5 | bio1 | -0.09, pd 0.69 | -0.10, pd 0.66 | bio4 -0.82 |
+  | S6 | bio4 | -0.25, pd 0.90 | -0.39, pd 0.93 | habitat breadth 0.74 |
+  | S7 | log bio12 | +0.10, pd 0.68 | +0.22, pd 0.79 | |
+  | S8 | bio15 | +0.49 [0.17, 0.79], pd 1.00 | +0.56 [0.14, 0.98], pd 1.00 | <= 0.29 with all |
 
   - *suppression*: extended larval period and habitat breadth are each weaker alone than
-    together (S1 +1.00 vs main +1.42; S2 -0.33 vs -0.53, prevalence). They correlate positively
+    together (S1 +1.10 vs main +1.46; S2 -0.28 vs -0.48, prevalence). They correlate positively
     (r = 0.32) but their slopes have opposite signs, so alone each absorbs part of the other's
     opposite effect. The main model's slopes are larger for that reason, not through selection.
-  - *body size, temperature seasonality*: weakly negative, and r = 0.73 / 0.74 with habitat
-    breadth: "associated, not separable from habitat breadth" (reading rule).
+  - *temperature seasonality*: weakly negative, r = 0.74 with habitat breadth: "associated, not
+    separable from habitat breadth" (reading rule). *body size* alone: weak for load (pd 0.75), none
+    for prevalence.
   - *bio15 as a region signal* (decided 2026-12-15): the strongest single-trait association, but
     across these species bio15 sorts by region (western US 36-87%, Panama / Brazil 43-55%,
     eastern US 15-19%), so per the reading rule it is a region / lab / lineage contrast, not a
@@ -821,32 +844,31 @@ the 2026-11-27 run:
     only partly with the extended larval period (r = 0.21): the western group holds extended
     *Rana* and *A. canorus* but also non-extended *R. boylii*, *P. regilla*, *L. blairi* and
     *L. chiricahuensis*. Reported as found by the screen; a post-hoc fit follows (P1, below).
-  - *H2*: no single trait brings H2 to its prior's range (lowest: S8 load 0.89 [0.08, 1.00], S1
-    load 0.92 [0.04, 1.00]); only the traits together do (main model).
+  - *total prevalence - load correlation* left with each trait in: 0.66 (S8) and 0.69 (S1), others
+    0.72-0.76, against 0.75 without traits. H2 is not informed in any screen fit.
 - *alternatives*:
-  - B1 (SVL in place of habitat breadth): SVL -0.39 [-0.76, -0.01] prevalence, -0.49 (pd 0.95)
-    load; extended larval unchanged (+1.45, +1.35). SVL can partly stand in for habitat breadth.
-  - B2 (main + SVL): load habitat breadth -0.72 [-1.42, -0.02] (pd 0.98), SVL -0.01 (pd 0.51):
-    the habitat-breadth slope is robust to body size for load. Prevalence habitat breadth -0.38
-    (pd 0.93), SVL -0.16 (pd 0.74), against -0.48 in main on the same 30 species: partly shared
-    with body size.
-  - B3 (main + bio1): bio1 ~0; extended larval +1.46 prevalence, +1.21 [0.12, 2.22] load: robust
+  - B1 (SVL in place of habitat breadth): SVL -0.32 [-0.69, 0.05] (pd 0.95) prevalence, -0.38
+    (pd 0.90) load; extended larval unchanged (+1.50, +1.38). SVL only weakly stands in for habitat
+    breadth.
+  - B2 (main + SVL): load habitat breadth -0.74 [-1.41, 0.00] (pd 0.975, interval just reaching 0), SVL
+    +0.08 (pd 0.59): the habitat-breadth slope is robust to body size for load. Prevalence habitat
+    breadth -0.36 [-0.86, 0.14] (pd 0.92), SVL -0.11 (pd 0.67), against -0.43 in main on the same 30
+    species: partly shared with body size.
+  - B3 (main + bio1): bio1 ~0; extended larval +1.52 prevalence, +1.25 [0.18, 2.26] load: robust
     to a temperature / region term.
-  - without *R. luteiventris* (the 30 species with SVL) the main model is unchanged (+1.41,
-    +1.34).
-- *loo* (descriptive): no screen or alternative fit predicts held-out species better than its
-  reference by >= 2 se (best: S1 and S8 prevalence, +1.1, se 2.2-2.3). Several are worse than
-  phylogeny only by >= 2 se, by small amounts with small se: S3 load (-1.5, se 0.4), S7 (-1.6,
-  se 0.5 prevalence; -1.4, se 0.5 load), S5 load (-1.7, se 0.8), S1 load (-2.2, se 1.1). That is
-  the cost of a slope that adds little beyond the phylogeny, which already carries the clade
-  structure the trait follows (for S1, the extended species are mostly *Rana*). Every fit has
-  3-9 species with pareto k > 0.7, so the loo values are approximate.
-- *post hoc P1* (main + bio15, added after the screen; exploratory): bio15 +0.36 [0.09, 0.65]
-  prevalence, +0.46 [0.07, 0.85] load (pd 0.99 both), about 75-85% of its screen size. Extended
-  larval period +1.18 [0.47, 1.85] / +1.11 [0.15, 2.02] (pd 0.98): about a sixth smaller than in
-  main, "partly shared with" the region. Habitat breadth -0.45 / -0.65 (prevalence slightly
-  smaller, load unchanged). H2 0.94 / 0.75 (main 0.89 / 0.78). loo vs main +3.3 (se 2.0)
-  prevalence, +1.9 (se 2.0) load: the only fit ahead of its reference in both parts, below 2 se.
+  - without *R. luteiventris* (the 30 species with SVL) the main model is unchanged (+1.45,
+    +1.35).
+- *loo* (descriptive, restricted fits): no screen or alternative fit predicts held-out species better
+  than its reference by >= 2 se (best: S1 and S8 prevalence, +1.3, se 2.3). Several are worse than
+  phylogeny only by about 2 se or more, by small amounts with small se: S3 load (-1.3, se 0.4), S7
+  (-1.3, se 0.5 prevalence; -1.2, se 0.5 load), S1 load (-2.0, se 1.0). Every fit has 3-9 species with
+  pareto k > 0.7, so the loo values are approximate.
+- *post hoc P1* (main + bio15, added after the screen; exploratory): bio15 +0.36 [0.09, 0.64]
+  prevalence, +0.45 [0.08, 0.84] load (pd >= 0.99 both), about 75-80% of its screen size. Extended
+  larval period +1.20 [0.49, 1.86] / +1.12 [0.18, 2.00] (pd 0.99): about a sixth smaller than in
+  main, "partly shared with" the region. Habitat breadth -0.42 / -0.62 (prevalence slightly
+  smaller, load unchanged). loo vs main (restricted fits) +3.5 (se 2.0) prevalence, +1.8 (se 1.9)
+  load: below 2 se.
   Reading: species of the western US region have larger contrasts than their larval period and
   habitat breadth predict. Chosen after the screen, so its pd overstates the evidence; the
   region also stands for lab / protocol, epizootic history and lineage, which these data cannot
@@ -857,16 +879,17 @@ the 2026-11-27 run:
   adjusting for it would remove part of the trait effect; it reflects survey design as much as
   biology; and the pattern is concentrated in a few species, not linear. Instead: the main fit
   without the 11 time-segregated species (flag set a priori) as a targeted sensitivity fit.
-- provisional wording: the subadult - adult contrast is phylogenetically structured, and
+- provisional wording (phylogeny revised 2026-12-21): whether the subadult - adult contrast is
+  phylogenetically structured could not be determined;
   species with extended (overwintering) larval periods show larger contrasts in both prevalence
   and load. The trait effect holds whichever single species is dropped and without the
   time-segregated species; it overlaps with phylogeny (most extended species are *Rana*), so its
   signal beyond relatedness rests on a few species; and on within-event (same-condition)
   comparisons it keeps its direction at about 40-55% of its size with weaker support (prevalence
-  +0.55, pd 0.91). Species with larger prevalence gaps tend to have larger load gaps (total
-  correlation 0.51, pd 0.97). Wider-ranging species show smaller contrasts in the stage 1-based
-  fits, weakly or not at all on same-condition contrasts for prevalence; for load this is not
-  separable from body size in the screen, but holds when both are in the model. Species of the
+  +0.55, pd 0.90). Species with larger prevalence gaps tend to have larger load gaps (total
+  correlation 0.75 [0.33, 0.95] without traits, 0.51, pd 0.97, with them). Wider-ranging species show smaller contrasts in the stage 1-based
+  fits, weakly or not at all on same-condition contrasts for prevalence; for load it holds when body
+  size is in the model too. Species of the
   western US region have larger contrasts (single-trait screen, bio15 as a region marker),
   partly overlapping with the extended larval period; in a post-hoc fit it holds beyond the main
   traits (P1; a hypothesis, not a main result). Aquatic index: no association.
@@ -1042,6 +1065,38 @@ species; all four fits R-hat 1.00, no divergences, ESS > 1000). Raw (same events
   sensitivity to pre-sampling weather once seasonal timing is removed; the one weather
   association meeting the rule is with overall load in *R. cascadae* (both age classes together).
 
+**Weather slopes per species** (Q5, `11_contrast_weather_species.qmd`; planned 2026-12-21, not
+run; replaces the per-draw regressions in `10` and the anomaly comparison in `04` as the Q5
+weather analysis). Framing: an exploratory demonstration of how a weather pattern in the contrast
+can be looked for without assuming seasonal variation is driven by weather; not an exhaustive
+test of whether weather matters in any species. Fixed before the run:
+
+- *data*: empirical contrasts of co-sampled events (>= 5 swabs per stage; load also >= 2
+  positives per stage) with their sampling se, as in `04`. No stage 1 output, so no shrinkage.
+- *covariates*: 30-day max temperature anomaly (per 1 deg C), log2 10-day precipitation anomaly
+  (per doubling), day of year (per 10 days), each centered within population. Anomalies from `10`
+  with 1991-2020 normals per grid cell (CHIRTS-ERA5 and CHIRPS; see the weather data entry,
+  decision log 2026-12-21).
+- *species rule* (sampling design, no results): events in populations with >= 2 co-sampled
+  events; species with >= 10 such events. 2026-11-12 data: prevalence *R. sierrae* 162 events
+  (25 populations), *R. cascadae* 83 (7), *R. muscosa* 65 (12), *L. clamitans* 28 (6),
+  *S. flotator* 13 (3); load *R. sierrae* 103 (21), *R. cascadae* 47 (7), *R. muscosa* 14 (5).
+  Next below: *C. panamensis* 9 prevalence events, *L. clamitans* 9 load events.
+- *model*, one per component: `contrast | se(se, sigma = TRUE) ~ 0 + species +
+  species:(temp_c + precip_c + doy_c) + (1 | species:population) + (1 | species:pop_year)`.
+  Species slopes as fixed effects (no pooling: with 3-5 species an across-species sd would be
+  prior-dominated); sigma and the population and population-year sds shared across species.
+  Priors as in `04`: species contrasts normal(0, 2) / normal(0, 3), slopes normal(0, 0.5), sds
+  and sigma exponential(1).
+- *reporting*: every species x component x weather slope (16) as median, 50 / 95% intervals, pd
+  and `f_draw_agg` support label; one forest-plot figure. No multiplicity correction (exploratory);
+  about 1 in 20 slopes would reach "strong" by chance. Checks: standardized residual sd per
+  species (is a shared sigma reasonable), power-scaling prior sensitivity of the slopes.
+- *what it gives up*: the separate between-year slope (one slope per variable mixes between-year
+  and within-season variation; population-years remain as an intercept); the intercept (overall
+  infection) question. The earlier `10` and `04` anomaly results stay recorded above and are
+  reported, not dropped.
+
 **Same-condition prevalence estimators** (`04`, 2026-11-26/27). Three ways to estimate a
 species' prevalence contrast from its co-sampled events, compared with stage 1:
 
@@ -1141,7 +1196,8 @@ species).
 | `06_gam_modeling.qmd` | GAM: per-species prevalence and load by SVL (thin plate smooth + metamorph baseline) with the stage 1 nuisance intercepts; species table, structure check, timing test, fits (local or cluster), fit health, prior sensitivity (Downstream models) | written, fits pending |
 | `r-brms-contained/size_bd_contrast_gam_modeling.R` + `hpc/` | GAM cluster fits, one species per array task (`hpc/submit_size_bd_contrast_gam.sh` submits the four resource groups; provisional until the timing test) | written |
 | `07_gam_analysis.Rmd` | GAM curves (average site / site-year / event), figures, manuscript exports (off until the fits are reviewed) | written |
-| `10_contrast_weather_anomaly.Rmd` | Q5 anomaly test (Downstream models, "Weather anomalies"): per-cell day-of-year normals from the weather cache, unit anomalies, per-draw within-group regressions of cached `03` unit contrasts and intercepts with a within-group placebo; no models; writes `10_anomaly_cells.csv`, `10_anomaly_units.csv`, `10_anomaly_prechecks.csv`, `10_anomaly_slopes.csv`, `10_anomaly_events.csv` (per-event anomalies, every included species, for `04`), figures `10_anomaly_*.png` (contrast and intercept slopes, normals check, scatter) | run 2026-12-16 (events export and intercept figure added after; rerun before `04`) |
+| `10_contrast_weather_anomaly.Rmd` | weather anomalies only (since 2026-12-21): per-cell 1991-2020 day-of-year normals (6 harmonics) from the weather cache, swab and unit anomalies, normal and coverage checks, comparison with the 2026-12-16 anomalies (`10_anomaly_events_2026-12-16.csv`); no models, no Bd; writes `10_anomaly_cells.csv`, `10_anomaly_units.csv`, `10_anomaly_events.csv` (for `11`), `figures/10_anomaly_normals.png`. The per-draw regressions (run 2026-12-16) are in git, commit e8e7816 | rewritten 2026-12-21, not run (needs the 1991-2020 pulls) |
+| `11_contrast_weather_species.qmd` | Q5 weather analysis (Downstream models, "Weather slopes per species"): empirical contrasts of co-sampled events vs within-population anomalies and day of year, species-specific slopes, one brms fit per component; writes `11_weather_species_slopes.csv`, `figures/11_weather_species_slopes.png` | drafted 2026-12-21, not run (needs the 1991-2020 anomalies from `10`) |
 | `09_environment_patterns.Rmd` | exploratory, not for the manuscript (kept for reviewer questions such as "is it temperature?"): pattern map (design / infection / contrast against conditions, all species), tier A/A season vs temperature-anomaly breakdown (visual and commonality, with the Q3 overlap), concept diagram; least squares on posterior means, no models; writes `09_pattern_map.csv`, `09_layer2_commonality.csv` | written |
 | `08_context_descriptives.Rmd` | context for the discussion, no models (Questions): tree with traits, phylogenetic signal (K, lambda) and trait correlations across species; within species, stage SMDs of season day, weather and event size, lag profiles (1-365-day windows from the daily weather cache), example species, and season tracks (B4: six species, swabs by stage, SVL x week, raw prevalence and load by stage, temperature on one season axis); writes `08_context_species_traits.csv`, `08_context_separability.csv`, `08_context_lag_smd.csv` | written |
 | `th_sensitivity_analysis.Rmd` | Bd cutoff sensitivity, model-free (supplement): raw prevalence and median positive load by stage over a 10-1000 copies per swab grid, bootstrap intervals, contrast species only; the model-based part of the unified version (m11g refit per cutoff) is dropped; writes `contrast_th_a_naive_cutoff_agg.parquet`, `contrast_th_b_naive_diff_table.csv` to the manuscript | adapted 2026-11-30, to run |
@@ -1651,6 +1707,75 @@ Dated one-liners; the reasoning is in the linked sections.
   contrast-sd prior with own-prior CJS < 0.01. *A. canorus* tier A sensitivity fit: means robust
   (0.019 / 0.028), all six sds prior-sensitive (0.18-0.33).
 
+- 2026-12-19: Q1 main-text figure is the cascade coloured by support for a direction (pd), and the
+  results text uses the pd labels; the ROPE-coloured cascade moves to the supplement. The contrasts on
+  the phylogeny are coloured by pd too, to match. Q1 asks about direction, and no contrast is negligible at the main ROPE widths. Labels (strong subadults / weak
+  subadults / none or unresolved / weak adults / strong adults), pd: prevalence 7 / 5 / 9 / 5 / 5,
+  load 12 / 5 / 7 / 6 / 0; ROPE: prevalence 6 / 4 / 13 / 3 / 5, load 6 / 10 / 9 / 5 / 0. The five
+  strong adults-higher prevalence contrasts are the same under both. Legend for open
+  symbols (manuscript and `03`) changed from "within-site comparison" / "between-population only (tier D)" to "Co-sampled
+  populations: sufficient (tiers A-C) / limited (tier D)": the old label was wrong for most tier D
+  contrasts (only 3 of 29, all load, have no co-sampled population). The manuscript says
+  "population", not "site", except for physical locations (climate, weather).
+
+- 2026-12-21: GAM curves also exported relative to each species' median adult SVL (`07`,
+  `contrast_07_c_gam_svl_relative.parquet`: odds ratio / fold difference, differences taken within
+  draws), for the manuscript's main GAM figure on shared axes; absolute curves move to its supplement.
+  Reference = median adult SVL, not the SVL cutoff, where curves are often steep. No refit.
+- 2026-12-21 (later the same day): trait screen (S1-S8), alternatives (B1-B3), post hoc P1 and the
+  sensitivity fits (same-condition, matched, leave-one-out, without time-segregated, ordinal) moved
+  to the unrestricted structure (correlated non-phylogenetic species effects), so they match the main
+  pair; 25 fits at 2000 + 4000. Reading rules unchanged (fixed 2026-12-15), except that
+  H2 in the screen is no longer read as the clade structure a trait takes up (not informed without
+  traits, 1b). Set before running: every slope is compared with its restricted version
+  (`05_predictive_restriction_check.csv`; flags: median shift >= 0.2 restricted posterior sds, changed
+  support label), and the unrestricted slope is reported either way. Loo stays on the restricted
+  fits, descriptive, not for the manuscript: with a species effect per observation the psis
+  approximation is unreliable. Run the same day: main-model readings unchanged; 6 of 124 distinct slopes change
+  support label, all in secondary fits ("Results"). Slopes sampled well in every fit (R-hat <= 1.002,
+  bulk ess >= 2400); at most 16 divergences of 16,000 (matched fit). The species sds of S3 and S5 have
+  R-hat 1.014 and 1.011, slightly over the 1.01 target; they are not reported.
+- 2026-12-21: model 1b run (no divergences, R-hat ~1.01): by the rule set before fitting, H2 is not
+  informed for either part (table under Downstream models, "Results"), so the claim that the contrast
+  is phylogenetically structured is withdrawn. 1b was added after seeing model 2 vs 3; to be said when
+  reported. Its H2 had a bulk ess of ~370-400, so the four main models (1, 1b,
+  2, 3) are refit at 2000 + 4000, as stage 1 (new file names, suffix `_s4000`; the other fits stay at
+  2000 + 2000). Result: same readings, every reported
+  quantity with R-hat <= 1.004 and bulk ess >= 818 (lowest: 1b H2 prevalence); 1 divergence each in
+  models 2 and 3 (of 16000 draws), none in 1 and 1b. Medians moved by <= 0.04, the most for H2 in 1b;
+  Results table refreshed. Decided: main pair for the manuscript
+  1b (no traits) and 3 (traits); 1 and 2 as restricted versions in the supplement table only. Figure and table in `build_intermediates.Rmd`.
+- 2026-12-19: model 2 (main) vs model 3 (correlated non-phylogenetic species effects) compared
+  parameter by parameter in `05` from the saved fits (`05_predictive_model_2_vs_3.csv`; flag: median
+  shift >= 0.2 model 2 posterior sds, set beforehand). *Trait slopes*: same reading; largest shift
+  prevalence habitat breadth -0.53 -> -0.48 (0.26 sd, pd 0.99 in both), extended larval period
+  +1.42 -> +1.46 / +1.34 -> +1.35. *H2 with traits*: not robust, prevalence 0.89 [0.02, 1.00] ->
+  0.51 [0.00, 1.00], load 0.78 [0.01, 1.00] -> 0.39 [0.00, 0.99]: the high medians in model 2 depend
+  on phylogeny being its only route for prevalence - load covariance; the intervals span the prior in
+  both. *Correlations*: phylogenetic 0.57 -> 0.37, non-phylogenetic 0.60 [-0.38, 0.94], total 0.39
+  [-0.12, 0.88] implied by model 2 vs 0.51 [-0.02, 0.88]. The phylogeny only model has the
+  same restriction, so its H2 (0.99 / 0.96) may depend on it too: model 1b (phylogeny + correlated
+  species effects, no traits) added to `05` (result: 2026-12-21 entry). Reading rule set before fitting: the
+  signal holds if the 95% interval of H2 in 1b lies above 0.5 (about the prior median), is weaker
+  if only the 50% interval does, and is otherwise not informed.
+- 2026-12-21: weather data and the Q5 weather analysis redesigned (after the 2026-12-16 `10` and
+  `04` anomaly results). (a) Temperature from CHIRTS-ERA5 for all years (it runs from 1980), not
+  CHIRTS to 2016 joined to CHIRTS-ERA5 from 2017: removes the join assumption. (b) Anomaly normals
+  per grid cell over a fixed 1991-2020 period (standard climate normal), not each site's cached
+  span: every cell gets a normal on the same baseline (before, 340 of 481 cells had < 3 cached
+  years and their units were dropped: 513 events, 429 population-years). Streaming by spatial tile
+  tested: ~1 GB and ~20 min per year on the UCSB VPN, values identical to the local 2017 file; off
+  campus the CHC server rate-limits (HTTP 429). CHIRPS / CHIRTS monthly climatologies exist but do
+  not fit day-of-year windows or the log transform, so normals stay computed here (6 harmonics).
+  (c) Analysis: `11` (Downstream models, "Weather slopes per species") replaces the per-draw
+  regressions of stage 1 contrasts in `10` and the anomaly comparison in `04`: simpler to present
+  (one meta-regression per component), species chosen by a data rule rather than by name (the
+  2026-12-16 targets leaned partly on stage 1 results), no shrinkage bias. Framed as an
+  exploratory demonstration. Changed after seeing results, so: design fixed before the rerun,
+  earlier results reported, no emphasis on the one weak earlier lead (prevalence, between-year
+  precipitation). Data constraint: co-sampled events limit any design to 5 species (prevalence)
+  and 3 (load).
+
 ## Open questions
 
 - Load co-sampling uses >= 1 positive of each stage; a stricter positive count may better match
@@ -1697,6 +1822,20 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   seeded picks, decision log 2026-12-11), switch the readers from `00b_model_data_2026-11-12.RData` to
   `00b_model_data.RData`, re-run 03 onward and check what moved; likewise refit the GAMs on
   `00f2_gam_data.RData` (switch `06` from `00f2_gam_data_2026-11-15.RData`)
+- [ ] Weather data (now, 2026-12-21; decision log): `update_env_cache.py` pulls with both
+  registries and `--reference-period 1991-01-01 2020-12-31` (CHIRTS-ERA5 streamed overnight on
+  the UCSB VPN; CHIRPS from GEE). Code switched to CHIRTS-ERA5 only (commit 4505b16). Do not rerun
+  `00b`, `00f2` or `08` before the pulls finish (pre-2017 temperatures would be missing).
+- [ ] `10`: rewritten 2026-12-21 (1991-2020 normals, anomalies only; regressions retired). Run
+  once the pulls are complete: check all cells usable, monthly mean anomalies ~0, 2017+ windows
+  match the model data. `04`'s anomaly comparison reads the new `10_anomaly_events.csv` and would
+  refit on a rerun (superseded by `11`; leave it as run on 2026-12-16 unless needed).
+- [ ] `11`: run once the anomalies are in (2 brms fits; check conv_check, residual sd by species,
+  prior sensitivity); manuscript methods, results and the weather figure (replaces
+  `fig-weather-anomaly`).
+- [ ] Before publication: rerun everything that reads the weather data together with the
+  reproducible-data refit above: `00b`, `00f2`, `08`, `09`, `10`, `11`, `04`, and the stage 1,
+  `05` and GAM fits; then `07` and `build_intermediates.Rmd`.
 
 - [x] Q1: cascade plots to the main text, contrasts on the phylogeny to the supplement
 - [x] Q2: replace the contraction-based "informed" label in `03` with the power-scaling
