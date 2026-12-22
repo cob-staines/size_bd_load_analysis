@@ -1931,9 +1931,32 @@ Dated one-liners; the reasoning is in the linked sections.
 - Context descriptives (`08`): written 2026-11-29; A1 / A3 (tree, correlation matrix) go to
   the supplement (Q4), B1 / B3 candidates for Q5.
 
+Refit before publication (one pass, not now; collects the decisions of 2026-12-11, 2026-12-21
+and 2026-12-22; the matching items in the Manuscript to-do below point here):
+
+1. Data: model data from the reproducible picks (`00a` seeded hash pick; decision log 2026-12-11).
+2. Weather (decision log 2026-12-21): CHIRTS-ERA5 temperature for all years (no CHIRTS /
+   CHIRTS-ERA5 join); anomaly normals per grid cell over 1991-2020 (6 harmonics, kept fixed).
+3. Precipitation (2026-12-22): switch CHIRPS v2.0 (GEE `UCSB-CHG/CHIRPS/DAILY`, used by every
+   current fit) to CHIRPS v3, daily `UCSB-CHC/CHIRPS/V3/DAILY_RNL` (5-day totals split into days
+   with ERA5, the same reanalysis as the temperature). Change the collection in
+   `python/environmental_timeseries_pull/gee_chirps_chirts_pull.py` (check the band name), re-pull
+   all 481 cells from 1991 to the last sampling date. v3 adds gauge undercatch correction (higher
+   values), ~4x the station sources and more normals; the anomalies are relative to the same
+   product's normals, so a level shift mostly cancels, but day-to-day anomalies can change where
+   v3 adds stations (likely more in Panama than the Sierra Nevada). Manuscript: "CHIRPS v3",
+   swap the CHIRPS citation (`funk2015` describes v2.0).
+4. Rebuild: `00b` and `00f2` (switch readers from the frozen `00b_model_data_2026-11-12.RData`
+   and `00f2_gam_data_2026-11-15.RData`), `08`, `09`, `10`.
+5. Refit: stage 1 (`03` cluster jobs), `05`, the GAMs (`06`), `11` (all four fits: every one
+   takes precipitation), `04` only if still needed; then `07`, `03` exports and
+   `build_intermediates.Rmd`.
+6. Check what moved against the current results; update the manuscript numbers, the methods
+   (data sources, versions, access dates) and this README's results entries.
+
 Manuscript to-do (from the Manuscript plan, 2026-11-29):
 
-- [ ] Before publication: refit the contrast models on the reproducible model data (`00a`
+- [ ] Before publication (see "Refit before publication" above): refit the contrast models on the reproducible model data (`00a`
   seeded picks, decision log 2026-12-11), switch the readers from `00b_model_data_2026-11-12.RData` to
   `00b_model_data.RData`, re-run 03 onward and check what moved; likewise refit the GAMs on
   `00f2_gam_data.RData` (switch `06` from `00f2_gam_data_2026-11-15.RData`)
@@ -1944,23 +1967,29 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
 - [x] `10`: rewritten 2026-12-21 (1991-2020 normals, anomalies only; regressions retired); run
   2026-12-22, all 481 cells and 4167 events usable. `04`'s anomaly comparison reads the new `10_anomaly_events.csv` and would
   refit on a rerun (superseded by `11`; leave it as run on 2026-12-16 unless needed).
-- [ ] `11`: both forms run 2026-12-22 and reviewed (Downstream models). Day of the season since
+- [x] `11`: both forms run 2026-12-22 and reviewed (Downstream models). Day of the season since
   2026-12-22 (decision log): re-render `11` to refit the two prevalence fits (linear and
   quadratic; the load fits are unchanged and load from file), review the *S. flotator* and
   prevalence numbers, then re-render `build_intermediates.Rmd` and update the prevalence numbers
   in the manuscript text (results: *R. muscosa* temperature, *A. cascadae* precipitation,
-  *R. sierrae* prevalence season; methods: "day of the season").
-- [ ] Combined seasonal figure (2026-12-22; `build_intermediates.Rmd`, "season_combined"; one
+  *R. sierrae* prevalence season; methods: "day of the season"). Done 2026-12-22: prevalence
+  fits refit and reviewed, manuscript text updated.
+- [x] Combined seasonal figure (2026-12-22; `build_intermediates.Rmd`, "season_combined"; one
   figure per component: stage 1 curves from `03` above, `11` within-population curves below):
   re-render `03` (export chunks only, refresh = FALSE) for `contrast_03_j_season_curves.parquet`
   and `contrast_03_k_season_events.csv`, and `11` for the linear seasonal line and prior flags in
   `contrast_11_b`; then decide its place in the manuscript. The `fig-weather-season` caption
   wrongly calls the *S. flotator* curve prior-sensitive: only *R. muscosa* load's seasonal terms
-  are flagged (its *S. flotator* flags are on weather slopes). Stale 2026-12-16 outputs of the old `10`
-  (`10_anomaly_slopes.csv`, `10_anomaly_prechecks.csv`, figures `10_anomaly_slopes.png`,
-  `10_anomaly_scatter.png`, `10_anomaly_intercept_slopes.png`) to remove or archive. Manuscript methods, results and the weather figure (replaces
-  `fig-weather-anomaly`).
-- [ ] Before publication: rerun everything that reads the weather data together with the
+  are flagged (its *S. flotator* flags are on weather slopes). Done 2026-12-22: exports run,
+  figures reviewed (both rows on the contrast's scale, y limits shared within a species column),
+  placed in the supplement as `fig-season-combined-prevalence` / `-load`, replacing
+  `fig-weather-season` (and with it the wrong caption); forest plot gained the
+  day-of-the-season and curvature columns; manuscript methods, results and captions updated.
+- [ ] Housekeeping: stale 2026-12-16 outputs of the old `10` (`10_anomaly_slopes.csv`,
+  `10_anomaly_prechecks.csv`, figures `10_anomaly_slopes.png`, `10_anomaly_scatter.png`,
+  `10_anomaly_intercept_slopes.png`) to remove or archive; `contrast_10_a_weather_anomaly_slopes.csv`
+  and `11_weather_species_season.png` in the manuscript resources are no longer read.
+- [ ] Before publication (see "Refit before publication" above): rerun everything that reads the weather data together with the
   reproducible-data refit above: `00b`, `00f2`, `08`, `09`, `10`, `11`, `04`, and the stage 1,
   `05` and GAM fits; then `07` and `build_intermediates.Rmd`.
 
