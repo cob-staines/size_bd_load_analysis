@@ -6,7 +6,7 @@ format:
 df-print: kable
 ---
 
-Purpose (Q5; README "Downstream models", "Weather slopes per species"; planned 2026-12-21): an
+Purpose (Q6; README "Downstream models", "Weather slopes per species"; planned 2026-12-21): an
 exploratory demonstration of how a weather pattern in the subadult - adult contrast can be looked
 for **without assuming that seasonal variation is driven by weather**. Season is removed by
 construction: weather enters as anomalies (departures from each grid cell's 1991-2020 normal for

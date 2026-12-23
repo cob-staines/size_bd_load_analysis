@@ -5,7 +5,7 @@ output:
     toc: true
 ---
 
-Purpose: weather anomalies for the Q5 weather analysis (`11_contrast_weather_species.qmd`;
+Purpose: weather anomalies for the Q6 weather analysis (`11_contrast_weather_species.qmd`;
 README "Downstream models", "Weather slopes per species"; decision log 2026-12-21). Weather only,
 never *Bd*: this script fits no models and reads no stage 1 output.
 
