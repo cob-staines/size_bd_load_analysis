@@ -193,17 +193,17 @@ the same question as a tier A one).
   general pattern.
 - **Q4. Across species.** Main pair (decided 2026-12-21): the models with correlated
   non-phylogenetic species effects, without traits (1b) and with traits (3). One figure (H2, the
-  prevalence - load correlations, trait slopes, against their priors) and one supplement table that
-  adds the restricted versions (1, 2), to show that H2 near 1 rests on phylogeny being the only
-  route for covariance. No claim of a phylogenetic effect; correlation and trait associations are
+  prevalence - load correlations, trait slopes, against their priors) and one supplement table of
+  the same values. The restricted versions (1, 2) are not presented (decided 2026-12-24).
+  No claim of a phylogenetic effect; correlation and trait associations are
   the results. Quantities: H2 (prevalence, load), the correlations (phylogenetic,
   non-phylogenetic, total), and the
-  trait slopes (extended larval period, log habitat breadth, aquatic index). LOO (no gain from the
-  phylogeny once traits are in) and the robustness fits (leave-one-species-out, without the
+  trait slopes (extended larval period, log habitat breadth, aquatic index). Robustness fits
+  (leave-one-species-out, without the
   time-segregated species, same-condition contrasts, ordinal coding of age at metamorphosis as
   the sensitivity on the 12-month cutoff) reported in the text. Trait screen (S1-S8, one forest
-  plot) and alternatives (B1-B3) with descriptive LOO (2026-12-15; "Trait screen and alternative
-  models"). Supplement: the trait
+  plot) and alternatives (B1-B3) (2026-12-15; "Trait screen and alternative models"). LOO is not
+  presented: it was run on the restricted fits only (decision log 2026-12-21). Supplement: the trait
   correlation matrix and tree with traits (`08` A1 / A3), which feed the discussion of what
   "phylogeny" stands for here (larval period, body size, habitat breadth, climate and region go
   together across these species).
@@ -662,7 +662,8 @@ GAM (06, 07)                      finer age resolution; stage 1 nuisance structu
     Scheele et al. 2019; or epizootic vs enzootic phase), larval habitat (stream vs pond),
     breeding phenology.
 - *Variants*: an ordinal version of age at metamorphosis (`mo()`, D < R < M < E) as a
-  sensitivity fit; only its total effect is readable (D and R hold 1 and 2 species).
+  sensitivity fit; read from its last step, M to E, the closest match to the main slope (D and R
+  hold 1 and 2 species).
 
 **Trait screen and alternative models** (specified 2026-12-15, before fitting; run 2026-12-15,
 results under "Results" below). The
@@ -749,11 +750,13 @@ restricted fits, which `05_predictive_restriction_check.csv` keeps next to these
 
 | term | main (3) | same-condition (binomial prevalence) | main on same-condition species |
 |---|---|---|---|
-| prevalence, extended larval period | +1.46 [0.73, 2.11], pd 1.00 | +0.55 [-0.31, 1.37], pd 0.90 | +1.40 [0.55, 2.17] |
-| load, extended larval period | +1.35 [0.38, 2.23], pd 1.00 | +0.73 [-0.76, 2.19], pd 0.83 | +0.80 [-0.56, 2.05] |
-| prevalence, log habitat breadth | -0.48 [-0.85, -0.10], pd 0.99 | -0.20 [-0.64, 0.29], pd 0.81 | -0.46 [-0.94, 0.03] |
-| load, log habitat breadth | -0.62 [-1.11, -0.10], pd 0.99 | -0.49 [-1.27, 0.35], pd 0.88 | -0.53 [-1.22, 0.19] |
-| aquatic index | ~0 | ~0 (load +0.39, pd 0.80) | ~0 |
+| prevalence, extended larval period | +1.46 [0.73, 2.11], pd 1.00 | +0.55 [-0.31, 1.40], pd 0.91 | +1.40 [0.55, 2.17] |
+| load, extended larval period | +1.35 [0.38, 2.23], pd 1.00 | +0.75 [-0.74, 2.12], pd 0.85 | +0.80 [-0.56, 2.05] |
+| prevalence, log habitat breadth | -0.48 [-0.85, -0.10], pd 0.99 | -0.21 [-0.65, 0.29], pd 0.81 | -0.46 [-0.94, 0.03] |
+| load, log habitat breadth | -0.62 [-1.11, -0.10], pd 0.99 | -0.44 [-1.18, 0.35], pd 0.86 | -0.53 [-1.22, 0.19] |
+| aquatic index | ~0 | ~0 (load +0.36, pd 0.78) | ~0 |
+
+Same-condition column: rerun 2026-12-24 with load events at >= 1 positive per stage (decision log).
 
 - *restricted vs unrestricted*: 23 of 124 distinct slopes (the csv has 130 rows: `main_svl_species` and
   `drop_rana_luteiventris` are the same fit) move by >= 0.2 posterior sds (largest 0.61, S4
@@ -764,8 +767,9 @@ restricted fits, which `05_predictive_restriction_check.csv` keeps next to these
   load (weak -> none). No main-model label changes.
 - *robust*: to any single species (leave-one-out; *A. canorus* moves it most, to +1.05 [0.30, 1.73]
   prevalence and +0.99 [-0.06, 1.94] load, interval just touching 0 for load; *A. mavortium* is
-  not the driver, +1.25 load without it), to an ordinal coding of age at metamorphosis (total
-  effect D -> E +0.89 prevalence, +1.17 load), to dropping the 11 time-segregated species, where
+  not the driver, +1.25 load without it), to an ordinal coding of age at metamorphosis (last
+  step, M -> E: +1.59 [0.83, 2.27] prevalence, +1.59 [0.51, 2.51] load; the +0.89 / +1.17 given here
+  until 2026-12-24 are averages per step, not the total effect), to dropping the 11 time-segregated species, where
   it gets larger (prevalence +1.67 [0.87, 2.37], load +1.62 [0.47, 2.60]; habitat breadth
   unchanged), and to body size and a temperature / region term (alternatives, below). On
   2026-11-27 also to the check fit (co-sampling share slope ~0; fit removed 2026-12-15).
@@ -1072,8 +1076,8 @@ weather analysis). Framing: an exploratory demonstration of how a weather patter
 can be looked for without assuming seasonal variation is driven by weather; not an exhaustive
 test of whether weather matters in any species. Fixed before the run:
 
-- *data*: empirical contrasts of co-sampled events (>= 5 swabs per stage; load also >= 2
-  positives per stage) with their sampling se, as in `04`. No stage 1 output, so no shrinkage.
+- *data*: empirical contrasts of co-sampled events (>= 5 swabs per stage; load also >= 1
+  positive per stage; >= 2 until 2026-12-24, decision log, and in the results below) with their sampling se, as in `04`. No stage 1 output, so no shrinkage.
 - *covariates*: 30-day max temperature anomaly (per 1 deg C), log2 10-day precipitation anomaly
   (per doubling), day of the season (per 10 days; days since the species' seasonal origin from
   `00g`, as in `03`; calendar day of year until 2026-12-22), each centered within population. Anomalies from `10`
@@ -1086,6 +1090,8 @@ test of whether weather matters in any species. Fixed before the run:
   Next below: *C. panamensis* 9 prevalence events, *L. clamitans* 9 load events. With the
   1991-2020 anomalies (every event usable) the fits use prevalence 355 events in 54 populations
   (*R. sierrae* 166), load 168 in 34 (*R. sierrae* 107); the other counts are unchanged.
+  Since 2026-12-24 (>= 1 positive per stage): load 215 in 42 (*R. sierrae* 120 in 24, *R. cascadae* 63 in 7,
+  *R. muscosa* 19 in 7, *L. clamitans* 13 in 4).
 - *model*, one per component: `contrast | se(se, sigma = TRUE) ~ 0 + species +
   species:(temp_c + precip_c + doy_c) + (1 | species:population) + (1 | species:pop_year)`.
   Species slopes as fixed effects (no pooling: with 3-5 species an across-species sd would be
@@ -1143,6 +1149,19 @@ test of whether weather matters in any species. Fixed before the run:
     here and season is described by `03` ("Patterns across the season and years"). The
     *R. sierrae* seasonal shape is a cross-check of `03` by a different route (empirical, within
     population across years; `03`: partially pooled, within site-year).
+- *results, load at >= 1 positive per stage* (rerun 2026-12-24; replaces the load numbers above, prevalence
+  unchanged; no divergences, R-hat <= 1.005, bulk ESS >= 775): conclusions unchanged.
+  - weather: none of the 18 slopes (both components, linear) has strong support; no load slope above pd 0.87.
+    *L. clamitans* near 0 and wide (temperature +0.03 [-0.65, 0.70], precipitation +0.02 [-0.64, 0.68]).
+  - rule comparison, the three earlier species: largest shift 0.14 of the earlier 95% interval width
+    (*R. cascadae* temperature, linear, +0.07 -> -0.03); one label change (*R. muscosa* precipitation,
+    quadratic, none -> weak, pd 0.75 -> 0.79, shift share 0.02).
+  - season: *R. sierrae* +0.33 per 10 days [0.17, 0.49]; curvature -0.114 [-0.178, -0.049].
+  - LOO: quadratic ahead by 5.6 (se 3.3; 7 events with pareto k > 0.7), under the ~2 se needed for a
+    preference; the curvature estimate is the better evidence. Sigma 1.59 linear, 1.45 quadratic.
+  - checks: all *R. muscosa* load slopes prior-sensitive, as before. Standardized residual sd 0.53 in
+    *L. clamitans* (0.70-0.94 in the others): the shared sigma is probably wide for it, so its intervals
+    are if anything too wide.
 - *what it gives up*: the separate between-year slope (one slope per variable mixes between-year
   and within-season variation; population-years remain as an intercept); the intercept (overall
   infection) question. The earlier `10` and `04` anomaly results stay recorded above and are
@@ -1187,7 +1206,13 @@ stage 1 model:
   definition (`event_ids()`)
 - different by design: metamorphs included (an intercept for the metamorph baseline), and a thin
   plate smooth `s(svl_mm, by = is_not_metamorph)` (`s(svl_mm)` without metamorphs) in place of
-  `stage_c`. Smooth terms keep brms' default priors
+  `stage_c`. Smooth terms keep brms' default priors: flat on the linear part, half-Student-t(3, 0, s)
+  on the wiggliness SDs, with s = 2.5 except *R. sierrae* (6.1), *N. viridescens* (6.4) and
+  *L. warszewitschii* (8.6), as brms scales s to the spread of the response
+- metamorph definition differs for *R. sierrae* and *R. muscosa*: swabs of 20 to < 30 mm SVL (or with
+  a tadpole stage recorded) are metamorphs here (`00f1`) but subadults in stage 1. Reclassified: 1,315 of
+  4,194 stage 1 subadult swabs (31%) in *R. sierrae*, 628 of 1,406 (45%) in *R. muscosa*. Their curves
+  leave out the smallest stage 1 subadults, so curve and contrast are not directly comparable
 - dropped: the climate terms and their m11g prior (nothing used twice), and the stage-specific
   site and site-year intercepts of the earlier GAM (`m3`, inherited from m11g). Those let the
   stage gap vary by site as a step at the SVL cutoff, an artifact of the cutoff for SVL-staged
@@ -1903,11 +1928,52 @@ Dated one-liners; the reasoning is in the linked sections.
   methods and the most exploratory analysis comes last: Q5 = body size (GAM), Q6 = weather and
   season (`11`). Changed in this README (outside this log), the headers of `10` and `11`, and the
   manuscript introduction and model diagram. Earlier log entries keep the old numbering.
+- 2026-12-24: restricted cross-species fits (models 1 and 2, and the restricted versions of the
+  screen and sensitivity fits: phylogeny the only route for prevalence - load covariance) dropped
+  from the manuscript, including the supplement. Revises the 2026-12-21 placement (supplement table
+  only). Reason: Q4 is answered by 1b and 3 alone. The main-model trait slopes barely differ (shifts
+  <= 0.04), and the finding that H2 is not informed rests on 1b and 3 matching the prior, not on the
+  comparison. The restricted H2 (0.99 / 0.96 without traits) reflects the assumption, so presenting
+  it invites misreading. `05` keeps the fits, their exports and the restriction check: the record of
+  why the main model changed, and the source of the LOO and posterior predictive checks. Neither
+  check carries over simply to the unrestricted fits: with a species effect per observation, psis-loo
+  is unreliable and the predictive check passes almost by construction (comments in `05`).
+- 2026-12-24 (later): ordinal larval-period fit read correctly. brms's monotonic coefficient is the
+  average change per step (3 steps, D < R < M < E), not the total effect as described until now
+  (+0.89 prevalence, +1.17 load). The last step, M to E, is the comparison closest to the main slope
+  (+1.46 / +1.35) and is reported instead: +1.59 [0.83, 2.27] and +1.59 [0.51, 2.51]. The reading
+  (robust to the 12-month cutoff) is unchanged. `05` derives it ("Ordinal larval period") and
+  exports it, with the leave-one-out slopes, for the manuscript's sensitivity figure. No refits.
+- 2026-12-24 (GAM methods review): manuscript section checked against the fits. Recorded here: the
+  metamorph definition mismatch with stage 1 (*R. sierrae*, *R. muscosa*) and the wiggliness prior
+  scales, which are not 2.5 for every species (Downstream models). Fit health (`06_gam_fit_health.csv`):
+  R-hat <= 1.011; 0-45 divergences of 8,000 (13 of 14 species have some; most in *L. chiricahuensis* 45 and
+  *S. flotator* 42); one *R. sierrae* chain at maximum treedepth in every draw. Wiggliness SDs are
+  prior-sensitive in 27 of 28 cases, so the curves are read for overall direction, not fine bends. Now stated
+  in the manuscript. Proposed for the refit: adapt_delta 0.99 (Refit before publication). No refits.
+- 2026-12-24 (positives rule): one definition of a load co-sampled event everywhere, >= 5 swabs and
+  >= 1 positive swab of each stage (`min_pos_unit`). `04` and `11` required >= 2, one more than the tier
+  rule, so "co-sampled" meant two things in the manuscript. Raising the tier rule to 2 instead was
+  considered: from counts only, it would move the load tier of *H. phyllodes* and *R. pipiens* from C to
+  D and need stage 1 refits. Lowering to 1 keeps stage 1 as it is. A stage mean from one positive is
+  noisy, but the se uses the species' pooled sd, so the event gets little weight. Decided for
+  consistency, from definitions and counts, but after the results under >= 2 were known: `11` therefore
+  tabulates the earlier species' slopes under both rules (`11_positives_rule_compare.csv`; earlier
+  slopes kept in `11_weather_species_slopes_min2pos.csv`). Effect on the events used: `11` load 168 -> 215
+  (34 -> 42 populations; *L. clamitans* joins with 13); `04` load 229 -> 278, same 15 species.
+  Refits: `11` load (2), `04` load (4), `05` same-condition (2). Unchanged: stage 1, every prevalence fit,
+  every other `05` fit. The `04` anomaly comparison (superseded by `11`) is now skipped by default
+  (`run_anomaly_comparison`). Rerun and reviewed the same day, no conclusion
+  changes: `11` ("Weather slopes per species"), `05` (same-condition column of the main results table;
+  extended larval period, load +0.73 -> +0.75), `04` (load between-year temperature +0.28 -> +0.31
+  [0.12, 0.49], raw lags, still superseded for weather). The `04` screen and anomaly results in
+  "Environment and the contrast" are otherwise left as run under >= 2.
 
 ## Open questions
 
 - Load co-sampling uses >= 1 positive of each stage; a stricter positive count may better match
-  how much a unit informs the load contrast.
+  how much a unit informs the load contrast. (2026-12-24: kept at >= 1 and applied everywhere; >= 2
+  gave the same weather conclusions, decision log.)
 - R3: whether species with a constant sigma combine data sources with different measurement
   precision (`project`) has not been checked.
 - Predictive model inputs written (to run: `01`, `03`, `04`): load-definition co-sampling share
@@ -1963,11 +2029,18 @@ and 2026-12-22; the matching items in the Manuscript to-do below point here):
 5. Refit: stage 1 (`03` cluster jobs), `05`, the GAMs (`06`), `11` (all four fits: every one
    takes precipitation), `04` only if still needed; then `07`, `03` exports and
    `build_intermediates.Rmd`.
+   For the GAMs, proposed 2026-12-24, to decide before the refit: adapt_delta 0.95 -> 0.99
+   (`gam_model_functions.R` and its cluster copy), for the divergences; check the treedepth of
+   *R. sierrae* (one chain at the maximum of 12); and whether to align the *R. sierrae* /
+   *R. muscosa* metamorph definition with stage 1. Update the convergence numbers in the manuscript.
 6. Check what moved against the current results; update the manuscript numbers, the methods
    (data sources, versions, access dates) and this README's results entries.
 
 Manuscript to-do (from the Manuscript plan, 2026-11-29):
 
+- [x] Positives rule (decision log 2026-12-24; done the same day): rerun `04`, `05`, `11`, then `build_intermediates.Rmd`;
+  review; update the Q4 same-condition and Q6 results in this README and the manuscript numbers
+  (event, population and species counts, 16 -> 18 weather slopes, load slopes, captions)
 - [ ] Before publication (see "Refit before publication" above): refit the contrast models on the reproducible model data (`00a`
   seeded picks, decision log 2026-12-11), switch the readers from `00b_model_data_2026-11-12.RData` to
   `00b_model_data.RData`, re-run 03 onward and check what moved; likewise refit the GAMs on
@@ -2016,6 +2089,15 @@ Manuscript to-do (from the Manuscript plan, 2026-11-29):
   `tbl-cor-intercept-contrast`; from `contrast_03_b`). Two of the four intervals excluding 0 sit
   at "mostly prior" SDs (*R. muscosa* load site, *R. sierrae* prevalence site-year; decision log
   2026-11-30)
+- [x] Q4: drop the restricted versions (models 1, 2) from the manuscript (decision log
+  2026-12-24): supplement text, `tbl-metric_cor` and its caption, Results paragraph on phylogenetic
+  signal, methods mentions; filter them out in `build_intermediates.Rmd`. Edits done 2026-12-24 (one
+  supplement sentence still mentions the initial assumption); `build_intermediates.Rmd` re-run
+- [x] Q4: supplement figures (planned 2026-12-24): (1) trait screen, alternatives and post hoc P1;
+  (2) main slopes under each sensitivity fit. `05` re-run and both
+  added to `build_intermediates.Rmd` (`05_trait_choice_forest.png`, `05_sensitivity_forest.png`)
+  2026-12-24. Methods, captions and results text added to the manuscript the
+  same day; `build_intermediates.Rmd` re-run
 - [ ] Q4: combined H2 / correlation / slope table (phylogeny only | phylogeny + traits); export
   `08` A1 / A3 for the supplement
 - [ ] Q6: `08` B4 season tracks to the supplement (2026-11-30); export it to the manuscript;

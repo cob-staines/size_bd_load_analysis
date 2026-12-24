@@ -31,6 +31,11 @@ What this can and cannot say:
 Anomaly comparison (option 2, added 2026-12-16; section "Anomaly comparison"): the environment
 model refitted with the raw weather terms replaced by weather anomalies (from `10`) plus day of
 year, on the same events, to ask whether the screen's associations survive once season is removed.
+Superseded by `11`; no longer run by default (`run_anomaly_comparison`, Setup).
+
+Load events (2026-12-24): >= 1 positive swab of each stage, the co-sampling rule used everywhere
+else (`min_pos_unit`); >= 2 until then. This script still supplies the same-condition contrasts of
+`05`, so its load fits are refitted on the wider set of events (README decision log).
 
 Run order: `00b_model_data.Rmd` (model data), `00c_site_climate.Rmd`
 (site climate), `01_contrast_tiers.Rmd` (species table), then this script. The anomaly
@@ -67,9 +72,15 @@ site_bioclim = read_csv(here("size_bd_contrast", "intermediates", "00c_site_bioc
 species_table = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), show_col_types = FALSE)
 included = species_table %>% filter(include) %>% pull(taxon_capture)
 
-# load events need a spread of log load in each stage: >= 2 positives per stage (one more than
-# the load co-sampling rule, which needs only >= 1)
-min_pos_screen = 2
+# load events: >= min_pos_unit (1) positive swab of each stage, the shared co-sampling rule
+# (contrast_data_functions.R). until 2026-12-24 >= 2 here. a stage mean from a single positive is
+# noisy but usable: its se comes from the species' pooled sd (below), so the event gets a large se
+# and little weight
+
+# the anomaly comparison (last analysis section) was run 2026-12-16 and is superseded by 11. its
+# saved fits used the anomalies of that date; 10 has since been rerun with new normals, so running
+# it now would refit all four models. FALSE skips it and leaves its exported csvs as they were
+run_anomaly_comparison = FALSE
 
 ```
 
@@ -150,8 +161,10 @@ prev_events = events %>%
                      1 / (pos_ad + 0.5) + 1 / (n_ad - pos_ad + 0.5)))
 
 # load: difference in mean log load among positives, subadult - adult. the se uses each species'
-# pooled within-event sd of log load (2-3 positives alone give an unstable sd): residuals of log
-# load around their event x stage mean, over all events with >= 2 positives in that stage
+# pooled within-event sd of log load (1-3 positives alone give no sd or an unstable one):
+# residuals of log load around their event x stage mean, over all events with >= 2 positives in
+# that stage (a single positive has no spread to contribute; this is about estimating the sd, not
+# about which events are used)
 sd_log_load = contrast_data %>%
   filter(!is.na(log_load)) %>%
   group_by(taxon_capture, pop_year_event, life_stage_simple) %>%
@@ -163,10 +176,14 @@ sd_log_load = contrast_data %>%
 
 load_events = events %>%
   filter(n_ad >= min_swabs_unit, n_sub >= min_swabs_unit,
-         pos_ad >= min_pos_screen, pos_sub >= min_pos_screen) %>%
+         pos_ad >= min_pos_unit, pos_sub >= min_pos_unit) %>%
   left_join(sd_log_load, by = "taxon_capture") %>%
   mutate(contrast = mean_ll_sub - mean_ll_ad,
          se = sd_ll * sqrt(1 / pos_sub + 1 / pos_ad))
+
+# every load event needs a contrast and an se (a species whose events never hold 2 positives of a
+# stage would have no pooled sd)
+stopifnot(all(is.finite(load_events$contrast)), all(is.finite(load_events$se)))
 
 # events per species: what each part rests on
 full_join(count(prev_events, taxon_capture, name = "prevalence_events"),
@@ -594,6 +611,7 @@ binomial_draws %>%
 
 # Anomaly comparison
 ```{r}
+#| eval: !expr run_anomaly_comparison
 #| fig-height: 6
 #| fig-width: 10
 
@@ -757,7 +775,9 @@ write_csv(binomial_contrasts, file.path(intermediates_dir, "04_binomial_prevalen
 write_csv(binomial_compare, file.path(intermediates_dir, "04_prevalence_estimator_compare.csv"))
 write_csv(slope_summary, file.path(intermediates_dir, "04_environment_screen_slopes.csv"))
 write_csv(variance_explained, file.path(intermediates_dir, "04_environment_screen_variance.csv"))
-write_csv(anomaly_slope_summary, file.path(intermediates_dir, "04_anomaly_screen_slopes.csv"))
-write_csv(anomaly_variance, file.path(intermediates_dir, "04_anomaly_screen_variance.csv"))
+if (run_anomaly_comparison) {
+  write_csv(anomaly_slope_summary, file.path(intermediates_dir, "04_anomaly_screen_slopes.csv"))
+  write_csv(anomaly_variance, file.path(intermediates_dir, "04_anomaly_screen_variance.csv"))
+}
 
 ```

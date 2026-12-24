@@ -32,8 +32,8 @@ In short:
     the results", "As-sampled contrasts"). Prevalence from the binomial model on co-sampled
     events, load from the empirical event contrasts (2026-11-27; see the Data chunk)
   - *ordinal* (sensitivity on the 12-month cutoff): age at metamorphosis as an ordered predictor
-    (D < R < M < E) with a monotonic effect; only its total effect is readable (D and R hold 1
-    and 2 species)
+    (D < R < M < E) with a monotonic effect. Read from its last step (M to E), the closest match
+    to the main slope (D and R hold 1 and 2 species, so the earlier steps are mostly prior)
   - signal and correlation: phylogeny only (H2 without traits), phylogenetic + non-phylogenetic
     species effects (total prevalence - load correlation; compared with main parameter by
     parameter, 2026-12-19), the same without traits (1b: does H2 without traits hold?), main
@@ -90,7 +90,9 @@ set_cmdstan_path(Sys.getenv("cmd_stan_path"))
 #     prevalence: binomial model on the co-sampled events' counts (no ceiling; event-varying
 #                 contrasts; replaced the Haldane-corrected empirical logits 2026-11-27, which
 #                 came out compressed: r. sierrae 0.39 vs 0.81 binomial vs 0.99 stage 1)
-#     load:       empirical event contrasts (no ceiling problem; agreed with stage 1)
+#     load:       empirical event contrasts (no ceiling problem; agreed with stage 1). events
+#                 with >= 1 positive per stage since 2026-12-24 (>= 2 before; 04), the same rule as
+#                 every other use of "co-sampled"
 responses_main = read_csv(file.path(intermediates_dir, "03_predictive_responses.csv"),
                           show_col_types = FALSE)
 responses_sc = bind_rows(
@@ -346,8 +348,10 @@ powerscale_sensitivity(ps_draws, variable = ps_vars) %>%
 #| fig-width: 11
 
 # trait slopes per fit: change in the mean contrast per sd of the trait (log habitat breadth,
-# aquatic index), or between extended and other larval periods (ordinal: the total effect, D to
-# E). median, 50 / 95% intervals, pd. the fits compared in one figure: "Trait slopes across fits"
+# aquatic index), or between extended and other larval periods. ordinal: moage_met_ord is the
+# average change per step of age at metamorphosis, not the total effect; its steps are under
+# "Ordinal larval period". median, 50 / 95% intervals, pd. the fits compared in one figure:
+# "Trait slopes across fits"
 slope_draws = imap_dfr(predictive_fits, function(fit, name) {
   as_draws_df(fit, variable = "^(b|bsp)_(prevalence|load)_", regex = TRUE) %>%
     as_tibble() %>%
@@ -782,6 +786,36 @@ species_compare %>%
 
 ```
 
+## Ordinal larval period
+```{r}
+# brms codes a monotonic effect as b * D * (sum of the step shares up to that category), with D
+# the number of steps (3: D-R, R-M, M-E) and shares (simo) that sum to 1. so
+#   b                 average change per step (moage_met_ord in the slope tables)
+#   3 * b             total effect, D to E (age_met_total)
+#   3 * b * share_3   last step, M to E (age_met_last_step): the comparison closest to the main
+#                     slope, extended vs other, as 20 of the 23 other species are M
+# the total rests on one direct developer (D), so the last step is the one to report. its prior is
+# not the main slope's normal(0, 1): it is 3 * normal(0, 1) * a dirichlet(1) share
+# (2026-12-24: until then the average per step was described as the total effect)
+ordinal_steps = as_draws_df(predictive_fits$ordinal, variable = "^(bsp|simo)_", regex = TRUE) %>%
+  as_tibble()
+ordinal_draws = map_dfr(c("prevalence", "load"), function(part) {
+  b = ordinal_steps[[paste0("bsp_", part, "_moage_met_ord")]]
+  share_3 = ordinal_steps[[paste0("simo_", part, "_moage_met_ord1[3]")]]
+  bind_rows(tibble(term = "age_met_total", value = 3 * b),
+            tibble(term = "age_met_last_step", value = 3 * b * share_3)) %>%
+    mutate(fit = "ordinal", part = part,
+           parameter = paste0("derived_", part, "_", term))
+})
+
+# next to the main slope
+(ordinal_summary = bind_rows(ordinal_draws,
+                             get_slopes(predictive_fits$main, "main") %>% filter(term == "extended_larval")) %>%
+  summarise_slopes(fit) %>%
+  arrange(part, term))
+
+```
+
 ## Influence
 ```{r}
 #| fig-height: 6
@@ -809,7 +843,11 @@ loso_fits = map(set_names(extended_species), function(sp) {
 })
 map_dfr(loso_fits, ~ conv_check(.x$unrestricted), .id = "dropped")
 
-loso_draws = imap_dfr(loso_fits, function(fits, sp) get_slopes(fits$unrestricted, paste0("drop ", sp))) %>%
+# every slope of each fit, for the manuscript export; the table and plot here show the
+# extended-larval one
+loso_slope_draws = imap_dfr(loso_fits, function(fits, sp) get_slopes(fits$unrestricted, paste0("drop ", sp)))
+
+loso_draws = loso_slope_draws %>%
   bind_rows(get_slopes(predictive_fits$main, "main (all)")) %>%
   filter(term == "extended_larval")
 
@@ -1296,6 +1334,7 @@ ggsave(file.path(figures_dir, "05_predictive_slopes.png"), p_slopes, width = 11,
 # Export
 ```{r}
 write_csv(slope_summary, file.path(intermediates_dir, "05_predictive_slopes.csv"))
+write_csv(ordinal_summary, file.path(intermediates_dir, "05_predictive_ordinal_steps.csv"))
 # robustness: main vs main on the same-condition species vs same-condition; species comparison;
 # pareto k; leave-one-extended-species-out slopes
 write_csv(matched_summary, file.path(intermediates_dir, "05_predictive_matched.csv"))
@@ -1329,7 +1368,10 @@ write_csv(restriction_summary, file.path(intermediates_dir, "05_predictive_restr
 # manuscript inputs (replace unified_05_a / unified_05_b; enabled 2026-11-27):
 #   contrast_05_a_slope_draws    trait slope draws, every fit (main, main_correlated, ordinal, same-condition,
 #                                matched, without time-segregated species, screen S1-S8,
-#                                alternatives B1-B3, post hoc P1; fit names mark which is which).
+#                                alternatives B1-B3, post hoc P1, and main_drop_<species>, one per
+#                                extended species left out; fit names mark which is which).
+#                                ordinal: moage_met_ord = average per step, age_met_total = D to E,
+#                                age_met_last_step = M to E (the one to compare with main).
 #                                structure: every fit is unrestricted except "main", which stays
 #                                model 2 (restricted); model 3 is "main_correlated"
 #   contrast_05_b_signal_summary phylogenetic signal (prior, phylo-only, main) and the
@@ -1346,7 +1388,9 @@ all_slope_draws = bind_rows(get_slopes(restricted_fits$main, "main"),
                             slope_draws %>% mutate(fit = if_else(fit == "main", "main_correlated", fit)),
                             get_slopes(fit_matched, "main_matched"),
                             get_slopes(fit_no_tseg, "main_no_time_segregated"),
-                            screen_draws, alt_draws, posthoc_draws) %>%
+                            screen_draws, alt_draws, posthoc_draws,
+                            ordinal_draws,
+                            loso_slope_draws %>% mutate(fit = sub("^drop ", "main_drop_", fit))) %>%
   mutate(structure = if_else(fit == "main", "restricted", "unrestricted"))
 write_parquet(all_slope_draws, paste0(manuscript_data_dir, "contrast_05_a_slope_draws.parquet"))
 write_csv(bind_rows(signal_compare_summary, total_cor_summary, signal_correlated_summary),

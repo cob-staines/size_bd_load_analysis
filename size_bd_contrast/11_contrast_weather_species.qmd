@@ -18,7 +18,8 @@ Design (fixed 2026-12-21, before this script was run; replaces the per-draw regr
 and the anomaly comparison in `04`, README decision log):
 
 - **data**: empirical contrasts of co-sampled survey events (>= `min_swabs_unit` swabs per stage;
-  load also >= 2 positives per stage), with their sampling standard errors, as in `04`. No stage
+  load also >= `min_pos_unit` = 1 positive per stage, the shared co-sampling rule; >= 2 until
+  2026-12-24, see History), with their sampling standard errors, as in `04`. No stage
   1 output, so no shrinkage toward the species mean.
 - **covariates**: 30-day mean daily max temperature anomaly (deg C), 10-day precipitation anomaly
   (log2(mm + 1), per doubling), day of the season (per 10 days; days since the species' seasonal
@@ -28,7 +29,8 @@ and the anomaly comparison in `04`, README decision log):
   (`10_anomaly_events.csv`; 1991-2020 normals, CHIRTS-ERA5 and CHIRPS).
 - **species rule** (sampling design only, no results): events in populations with >= 2
   co-sampled events (a population's only event carries no within-population information);
-  species with >= 10 such events. With the 2026-11-12 data: prevalence 5 species, load 3.
+  species with >= 10 such events. With the 2026-11-12 data: prevalence 5 species, load 4
+  (3 until 2026-12-24).
 - **models**: one per component (prevalence, load), each species with its own intercept and
   slopes (fixed effects, no pooling: with 3-5 species an across-species sd would be prior-
   dominated), population and population-year random intercepts, residual sd shared across
@@ -37,7 +39,7 @@ and the anomaly comparison in `04`, README decision log):
   - *quadratic*: plus a per-species curvature term (`doy2_c`), so the contrast can rise and fall
     within a season (seasonal effects need not be monotone). In this model `doy_c` is the slope
     at the population's average sampling date.
-- **reporting**: every species x component x weather slope (16 with the counts above): posterior
+- **reporting**: every species x component x weather slope (18 with the counts above): posterior
   median, 50 / 95% intervals, pd, support label (`f_draw_agg`). Exploratory: no correction for
   multiple slopes; about 1 in 20 slopes would show "strong" support by chance alone. Weather
   slopes from the two seasonal forms are compared side by side; where they differ, the quadratic
@@ -47,6 +49,11 @@ History: the linear fits were run first (2026-12-22). A residual check showed a 
 for *R. sierrae* (load, and weaker for prevalence), which a straight line cannot follow; the
 quadratic form, which the analyst had intended from the start but which was not in the written
 design, was then added (README decision log 2026-12-22).
+2026-12-24: load events now need >= 1 positive per stage instead of >= 2, so that "co-sampled" has
+one definition in every analysis. Decided from the definitions and event counts (168 -> 215 load
+events; *L. clamitans* joins with 13), but after the earlier results were known, so the change in
+each earlier species' slopes is reported ("Effect of the positives rule"). Prevalence fits
+unchanged.
 
 Run order: `00b_model_data.Rmd`, `01_contrast_tiers.Rmd` (species table),
 `10_contrast_weather_anomaly.Rmd` (anomalies), then this script. Fits are small (hundreds of
@@ -86,7 +93,8 @@ included = read_csv(file.path(intermediates_dir, "01_contrast_species.csv"), sho
   pull(taxon_capture)
 
 # fixed before the run (design above)
-min_pos_load = 2          # positives per stage for a load contrast (as in 04)
+min_pos_load = min_pos_unit  # positives per stage for a load contrast: the shared co-sampling
+                             # rule (1; contrast_data_functions.R), as in 04. 2 until 2026-12-24
 min_events_population = 2 # co-sampled events a population needs to contribute
 min_events_species = 10   # events (in such populations) a species needs
 ```
@@ -121,7 +129,9 @@ prev_events = events %>%
                      1 / (pos_ad + 0.5) + 1 / (n_ad - pos_ad + 0.5)))
 
 # load: difference in mean log load among positives, subadult - adult. the se uses each species'
-# pooled within-event sd of log load (2-3 positives alone give an unstable sd)
+# pooled within-event sd of log load (1-3 positives alone give no sd or an unstable one), so an
+# event with a single positive in a stage is used, with a large se. the >= 2 below only picks the
+# groups that can inform the sd, not the events used
 sd_log_load = contrast_data %>%
   filter(!is.na(log_load)) %>%
   group_by(taxon_capture, pop_year_event, life_stage_simple) %>%
@@ -137,6 +147,8 @@ load_events = events %>%
   left_join(sd_log_load, by = "taxon_capture") %>%
   mutate(contrast = mean_ll_sub - mean_ll_ad,
          se = sd_ll * sqrt(1 / pos_sub + 1 / pos_ad))
+# every load event needs a contrast and an se
+stopifnot(all(is.finite(load_events$contrast)), all(is.finite(load_events$se)))
 ```
 
 # Anomalies, species rule, centering
@@ -251,8 +263,8 @@ fit_weather = function(formula, data, contrast_sd, name) {
       file = file.path(weather_dir, name), file_refit = "on_change")
 }
 
-# linear (run 2026-12-22; its saved files are reused, the doy2_c column added to the data is not
-# in its formula, so on_change does not refit) and quadratic
+# linear and quadratic. on_change refits only where the data or model changed: the load fits after
+# the 2026-12-24 change to >= 1 positive per stage; the prevalence fits (2026-12-22) load from file
 weather_fits = list(
   prevalence = fit_weather(weather_formula, model_data$prevalence, 2, "weather_species_prevalence"),
   load       = fit_weather(weather_formula, model_data$load,       3, "weather_species_load"))
@@ -358,6 +370,29 @@ write_csv(slope_summary, file.path(intermediates_dir, "11_weather_species_slopes
          slope_pd_linear, slope_pd_quadratic, slope_support_linear, slope_support_quadratic,
          label_changed) %>%
   arrange(desc(shift_share)))
+
+# Effect of the positives rule (2026-12-24): load slopes with >= 1 positive per stage (this run)
+# against >= 2 (the 2026-12-22 run, saved as 11_weather_species_slopes_min2pos.csv), for the species
+# in both. shift_share: the shift in median as a share of the earlier 95% interval width; above
+# ~0.25 or a changed support label = the rule matters for that slope (same reading as the seasonal
+# forms above). the two runs share most events, so this is a robustness check, not independent
+# evidence
+(rule_compare = read_csv(file.path(intermediates_dir, "11_weather_species_slopes_min2pos.csv"),
+                         show_col_types = FALSE) %>%
+  filter(part == "load") %>%
+  select(model, taxon_capture, term, median_min2 = slope_median, lower_min2 = slope_lower_95,
+         upper_min2 = slope_upper_95, pd_min2 = slope_pd, support_min2 = slope_support) %>%
+  inner_join(slope_summary %>%
+               filter(part == "load") %>%
+               select(model, taxon_capture, term, median_min1 = slope_median,
+                      lower_min1 = slope_lower_95, upper_min1 = slope_upper_95, pd_min1 = slope_pd,
+                      support_min1 = slope_support),
+             by = c("model", "taxon_capture", "term")) %>%
+  mutate(shift = median_min1 - median_min2,
+         shift_share = round(abs(shift) / (upper_min2 - lower_min2), 2),
+         label_changed = support_min1 != support_min2) %>%
+  arrange(desc(shift_share)))
+write_csv(rule_compare, file.path(intermediates_dir, "11_positives_rule_compare.csv"))
 
 # where in the season the quadratic peaks (or bottoms out), in days from the population's
 # average date: -b_doy / (2 * b_doy2) * 10, per draw. only meaningful where the curvature is
